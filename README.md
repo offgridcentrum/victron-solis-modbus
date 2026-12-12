@@ -124,6 +124,22 @@ The DNAT rule only matches incoming TCP connections addressed to the Cerbo GX IP
 
 **You do not need to change the IP address, port or Modbus configuration of your existing PV inverters.**
 
+**Home Assistant users: MQTT remains available**
+
+Disabling the built-in Victron Modbus TCP server does **not** disable MQTT communication with the Cerbo GX.
+
+Home Assistant can continue to monitor the Victron system through the Venus OS MQTT interface. MQTT provides access to Victron D-Bus measurements and is generally the preferred approach for reading Victron system data.
+
+| Connection | Effect |
+|---|---|
+| Home Assistant → Cerbo GX via MQTT | Unaffected |
+| Node-RED → Cerbo GX via MQTT | Unaffected |
+| Home Assistant → Cerbo GX via built-in Modbus TCP | Disabled |
+| External Modbus client → Cerbo GX port 502 → Node-RED port 1502 | Available through DNAT |
+
+If you already use MQTT to integrate your Victron system with Home Assistant, no changes to that connection are required.
+
+Only applications that specifically rely on the Cerbo GX's built-in Modbus TCP server need an alternative. They can use MQTT where supported, or connect to another Modbus TCP server.
 #### Disable the built-in server
 
 On the Cerbo GX:
