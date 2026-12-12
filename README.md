@@ -98,11 +98,33 @@ To provide access through the standard Modbus TCP port `502`, an iptables DNAT r
 
 ### Disable the built-in Victron Modbus TCP server
 
-The Cerbo GX has its own built-in Modbus TCP server, which can also occupy TCP port `502`.
+The Cerbo GX has its own built-in Modbus TCP server, which normally uses TCP port `502`.
 
-**The built-in Victron Modbus TCP server must be disabled before configuring port 502 forwarding.**
+When using the optional port forwarding configuration, this built-in server must be disabled so that incoming Modbus TCP connections to the Cerbo GX on port `502` can be forwarded to the Node-RED Modbus TCP server on port `1502`.
 
-If it remains enabled, it occupies port `502` and can interfere with the DNAT forwarding to the Node-RED Modbus TCP server.
+**Important: Disabling the built-in Victron Modbus TCP server does NOT disable Modbus TCP client functionality.**
+
+There is an important distinction between a Modbus TCP server and a Modbus TCP client:
+
+- **Modbus TCP server:** The Cerbo GX provides its own Modbus registers that external devices can read. This built-in server must be disabled for the port `502` forwarding configuration.
+- **Modbus TCP client:** The Cerbo GX and Node-RED can still initiate Modbus TCP connections to other devices, such as SolarEdge, Fronius or other PV inverters.
+- **Other Modbus devices:** Modbus TCP servers running on other devices and their own IP addresses are not affected.
+
+For example, the following communication remains possible:
+
+| Connection | Status |
+|---|---|
+| External client → Cerbo GX port `502` → Node-RED port `1502` | Enabled through DNAT |
+| Cerbo GX / Node-RED → SolarEdge inverter port `502` | Unaffected |
+| Cerbo GX / Node-RED → Fronius inverter port `502` | Unaffected |
+| Cerbo GX / Node-RED → Other external Modbus TCP devices | Unaffected |
+| External client → Built-in Victron Modbus TCP server | Disabled |
+
+The DNAT rule only matches incoming TCP connections addressed to the Cerbo GX IP address on port `502`. It does not redirect connections to other devices on the network.
+
+**You do not need to change the IP address, port or Modbus configuration of your existing PV inverters.**
+
+#### Disable the built-in server
 
 On the Cerbo GX:
 
@@ -111,7 +133,7 @@ On the Cerbo GX:
 3. Disable the built-in Modbus TCP server.
 4. Verify that the service is disabled before continuing.
 
-This ensures that port `502` is available for the iptables forwarding configuration.
+Your existing Modbus TCP connections from the Cerbo GX or Node-RED to external PV inverters do not need to be changed.
 
 ### Example configuration
 
@@ -306,6 +328,7 @@ The port-forwarding procedure has been tested successfully across a reboot on a 
 - The Cerbo GX IP address should remain fixed, preferably through a DHCP reservation or static IP configuration.
 - The forwarding rule applies to incoming connections through `eth0`. It does not automatically redirect connections originating locally on the Cerbo GX.
 - The Node-RED Modbus TCP server must be running on port `1502`.
+- Disabling the built-in Victron Modbus TCP server does not disable outgoing Modbus TCP client connections to external PV inverters.
 - Do not expose Modbus TCP port `502` or `1502` directly to the public internet.
 
 This configuration allows external Modbus clients to connect to the virtual Solis inverter using the standard TCP port `502`, while Node-RED continues to listen on port `1502`.
