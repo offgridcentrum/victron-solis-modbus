@@ -668,7 +668,8 @@
         "pathObj": {
             "path": "/Dc/0/Power",
             "name": "/Dc/0/Power",
-            "type": "number"
+            "type": "number",
+            "value": 229
         },
         "name": "Battery DC power",
         "onlyChanges": false,
@@ -1155,31 +1156,6 @@
         ]
     },
     {
-        "id": "d2160106c2231b04",
-        "type": "inject",
-        "z": "bb955d89cb22b4e6",
-        "name": "",
-        "props": [
-            {
-                "p": "payload"
-            }
-        ],
-        "repeat": "5",
-        "crontab": "",
-        "once": true,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "10",
-        "payloadType": "num",
-        "x": 190,
-        "y": 1000,
-        "wires": [
-            [
-                "9c60a3d7a258c44f"
-            ]
-        ]
-    },
-    {
         "id": "ded54437dcac6a01",
         "type": "change",
         "z": "bb955d89cb22b4e6",
@@ -1203,31 +1179,6 @@
         "wires": [
             [
                 "20151a252f2fbfd6"
-            ]
-        ]
-    },
-    {
-        "id": "658b6df977ed0f69",
-        "type": "inject",
-        "z": "bb955d89cb22b4e6",
-        "name": "",
-        "props": [
-            {
-                "p": "payload"
-            }
-        ],
-        "repeat": "5",
-        "crontab": "",
-        "once": true,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "100",
-        "payloadType": "num",
-        "x": 190,
-        "y": 1060,
-        "wires": [
-            [
-                "ded54437dcac6a01"
             ]
         ]
     },
@@ -1271,6 +1222,75 @@
             [
                 "236bccbf1fa25e9c",
                 "111d5567a18c99f8"
+            ]
+        ]
+    },
+    {
+        "id": "4afd5d2b938a03c5",
+        "type": "victron-input-custom",
+        "z": "bb955d89cb22b4e6",
+        "outputs": 1,
+        "service": "com.victronenergy.battery/512",
+        "path": "/Soh",
+        "serviceObj": {
+            "service": "com.victronenergy.battery/512",
+            "name": "JK-BMS (512)"
+        },
+        "pathObj": {
+            "path": "/Soh",
+            "name": "/Soh",
+            "type": "number",
+            "value": 100
+        },
+        "name": "SOH",
+        "onlyChanges": false,
+        "conditionalMode": false,
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "outputTrue": "",
+        "outputFalse": "",
+        "debounce": "",
+        "x": 170,
+        "y": 1060,
+        "wires": [
+            [
+                "ded54437dcac6a01"
+            ]
+        ]
+    },
+    {
+        "id": "fbf5b755ee4ce99c",
+        "type": "victron-input-ess",
+        "z": "bb955d89cb22b4e6",
+        "outputs": 1,
+        "service": "com.victronenergy.settings",
+        "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
+        "serviceObj": {
+            "service": "com.victronenergy.settings",
+            "name": "Venus settings",
+            "communityTag": "ess"
+        },
+        "pathObj": {
+            "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
+            "type": "integer",
+            "name": "Minimum Discharge SOC (%)",
+            "mode": "both"
+        },
+        "name": "min SOC",
+        "onlyChanges": false,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 160,
+        "y": 1000,
+        "wires": [
+            [
+                "9c60a3d7a258c44f"
             ]
         ]
     },
@@ -1340,7 +1360,7 @@
         }
     },
     {
-        "id": "da4a4f81667ea42d",
+        "id": "6e98a21de4d797e3",
         "type": "global-config",
         "env": [],
         "modules": {
