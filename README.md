@@ -21,7 +21,7 @@ This project converts live Victron system measurements into Solis-compatible Mod
 ```text
 Victron GX device
        |
-       | Venus OS / Node-RED
+ Venus OS / Node-RED
        |
        v
   Cache and data mapping
@@ -29,8 +29,8 @@ Victron GX device
        v
 Virtual Solis Modbus TCP server
        |
-       | TCP port 1502
-       | Optional port 502 forwarding
+   TCP port 1502
+  Optional port 502 forwarding
        |
        v
 External Modbus TCP client
