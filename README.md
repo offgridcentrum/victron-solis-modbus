@@ -2,19 +2,25 @@
 
 A Node-RED based, read-only virtual Solis S6-EH1P or S6-EH3P Modbus TCP server using live data from a Victron GX device.
 
-This project converts live Victron system measurements into Solis-compatible Modbus registers. It allows systems and services that support Solis inverters to read Victron data as if it were coming from a Solis hybrid inverter.
+This project converts live Victron system measurements into Solis-compatible Modbus registers. It allows systems and services that support Solis inverters to read Victron data as if it were coming from a Solis low-voltage hybrid inverter.
 
 ## Features
 
 - Emulates a Solis S6-EH1P or S6-EH3P inverter.
-- Uses live measurements from a Victron GX device.
+- Uses live measurements from a Victron GX device running Venus OS.
 - Read-only Modbus TCP server.
-- Supports Modbus function codes FC3 and FC4.
+- Supports Modbus function codes FC3 and FC4 for register reads.
+- Supports additional identification and diagnostic function codes.
 - Provides synthetic inverter identification and firmware information.
 - Configurable single-phase or three-phase inverter model.
-- Includes a dashboard for monitoring telemetry, register reads and Modbus requests.
+- Dashboard with live PV, grid, battery and household measurements.
+- Displays battery SOC, SOH, voltage and capacity when the corresponding Victron data is available.
+- Displays battery SOC limits.
+- Shows the register values exposed to Solis-compatible clients.
+- Logs requested Modbus register ranges and read activity.
+- Tracks and displays rejected Modbus write attempts.
 - Rejects write requests; no commands are forwarded to the Victron system.
-- Uses a cache with a 30-second stale-data timeout.
+- Uses cached measurements with a 30-second stale-data timeout.
 
 ## Architecture
 
@@ -52,11 +58,31 @@ External Modbus TCP client
 1. Open the Node-RED editor on your Victron GX device.
 2. Import the flow JSON from this repository.
 3. Deploy the flow.
-4. Check that the required Victron data inputs are available.
-5. Configure the inverter model if necessary.
-6. Verify that the Modbus TCP server is listening on port 1502.
+4. Open the dashboard and check that the measurements are being received.
+5. Check that the required Victron data inputs are available and correct.
+6. Configure the inverter model if necessary.
+7. Verify that the Modbus TCP server is listening on port 1502.
 
-After deployment, check the dashboard and the incoming data. Some input measurements may not be available or may use different paths depending on the Victron installation. Adjust the relevant input nodes to match your system if measurements are missing or incorrect.
+### Important: Check the input measurements after deployment
+
+The proxy depends on the available Venus OS data and the configured Node-RED input paths.
+
+Victron installations can differ in connected devices, services and available measurements. Some input nodes may therefore not work immediately after deployment.
+
+After deploying the flow, check the dashboard and verify at least:
+
+- PV power.
+- Grid power.
+- Battery power.
+- Battery state of charge (SOC).
+- Battery voltage.
+- Battery capacity.
+- Home consumption.
+- Lifetime PV energy.
+
+If a measurement is missing or incorrect, inspect the corresponding Node-RED input node. Adjust its Venus OS service, path or configuration to match the actual installation.
+
+Do not assume that a missing measurement is zero. Check the source input before relying on the corresponding Modbus register.
 
 ## Port 502 access
 
@@ -153,7 +179,7 @@ sh /data/rcS.local
 
 #### Disable the built-in Victron Modbus TCP server
 
-When using this standard port-forwarding configuration, disable the built-in Victron Modbus TCP server to avoid conflicts with the intended port 502 configuration.
+When using this standard port-forwarding configuration, disable the built-in Victron Modbus TCP server.
 
 On the Cerbo GX:
 
@@ -166,9 +192,9 @@ This disables the Modbus server running on the Cerbo GX itself. It does not disa
 
 For example, the Cerbo GX can still communicate with an external SolarEdge, Fronius or other Modbus device using that device's own IP address and port 502.
 
-### Option 2: Source-IP-based routing (recommended when both servers are needed)
+### Option 2: Source-IP-based routing
 
-This configuration allows the built-in Victron Modbus TCP server and the Node-RED Solis proxy to be accessed using the same Cerbo GX IP address and TCP port 502.
+Use this configuration when both the native Victron Modbus TCP server and the Node-RED Solis proxy must be accessible through the same Cerbo GX IP address and TCP port 502.
 
 It uses an iptables DNAT rule that excludes a specified client IP address. Connections from that client continue to the native Victron Modbus server. Connections from other clients are redirected to the Node-RED Solis proxy on port 1502.
 
@@ -358,6 +384,87 @@ Use a Modbus TCP client such as QModMaster to connect to the Cerbo GX.
 
 The proxy is read-only. Write requests are rejected.
 
+## Dashboard
+
+The Node-RED Dashboard provides an overview of the virtual Solis inverter and the Victron measurements used by the proxy.
+
+### Live telemetry
+
+The dashboard displays the main energy measurements:
+
+- Solar PV power.
+- Grid power and import/export direction.
+- Battery power and charge/discharge direction.
+- Battery state of charge (SOC).
+- Battery state of health (SOH), when available.
+- Battery voltage.
+- Battery capacity.
+- Home consumption.
+- Lifetime PV energy.
+
+The dashboard also indicates whether the incoming data is live or stale.
+
+### Inverter configuration
+
+The inverter model can be selected directly through the dashboard.
+
+The selected model is used for the inverter phase type reported through Modbus register `35000`.
+
+### Inverter identification
+
+The dashboard displays the emulated inverter identification and firmware information, including:
+
+- DSP firmware version.
+- HMI firmware version.
+- Model code.
+- Protocol version.
+
+These values are simulated identification data. They do not represent verified firmware information from a physical Solis inverter.
+
+### Battery SOC limits
+
+The dashboard displays the configured battery SOC limits:
+
+- Register `43011`: minimum SOC.
+- Register `43010`: maximum SOC.
+
+### Exposed Modbus registers
+
+The dashboard shows the register values exposed to Solis-compatible clients. It also provides information about which registers are being requested using FC3 and FC4.
+
+### Requested register ranges
+
+The proxy keeps a log of requested register ranges. This helps identify which registers a client actually reads and how frequently it requests them.
+
+The dashboard displays the recorded ranges and their request activity.
+
+### Modbus write attempts
+
+The dashboard includes a separate overview of Modbus write attempts.
+
+It tracks the following function codes:
+
+| Function code | Description |
+|---|---|
+| FC5 | Write Single Coil |
+| FC6 | Write Single Register |
+| FC15 | Write Multiple Coils |
+| FC16 | Write Multiple Registers |
+| FC22 | Mask Write Register |
+| FC23 | Read/Write Multiple Registers |
+
+The write log can display information such as:
+
+- Timestamp.
+- Client address.
+- Function code and operation.
+- Register address.
+- Quantity.
+- Values or additional request details.
+- Request status.
+
+**Logging a write attempt does not mean that the write was accepted.** Write operations are rejected. No write commands are forwarded to Victron or any connected equipment.
+
 ## Home Assistant and MQTT
 
 Home Assistant can read Victron system data without using the built-in Modbus TCP server.
@@ -365,23 +472,6 @@ Home Assistant can read Victron system data without using the built-in Modbus TC
 Venus OS provides Victron system data through its MQTT interface. Home Assistant can use this interface to retrieve measurements from the Cerbo GX.
 
 When using source-IP-based routing, Home Assistant can also continue to use the native Victron Modbus TCP server on port 502. The source-IP exclusion ensures that its Modbus requests are not redirected to the Solis proxy.
-
-## Verify input measurements
-
-After deploying the flow, check the dashboard to confirm that the measurements are being received correctly.
-
-The proxy depends on the available Venus OS data and the configured Node-RED input paths. Depending on the installation, some measurements may not be available immediately.
-
-Check at least:
-
-- PV power.
-- Grid power.
-- Battery power.
-- Battery state of charge (SOC).
-- Home consumption.
-- Lifetime PV energy.
-
-If a measurement is missing or incorrect, check the corresponding input node and adjust its Venus OS path or configuration to match the installation.
 
 ## Configuration
 
@@ -396,6 +486,32 @@ The default selection is `2050`.
 
 The inverter type can be changed through the dashboard.
 
+The selected value is reported through Modbus register `35000`.
+
+## Modbus function codes
+
+The proxy implements the following Modbus TCP function codes:
+
+| Function code | Description | Behaviour |
+|---|---|---|
+| FC1 | Read Coils | Returns zero values |
+| FC2 | Read Discrete Inputs | Returns zero values |
+| FC3 | Read Holding Registers | Returns mapped register values |
+| FC4 | Read Input Registers | Returns the same mapped register values as FC3 |
+| FC5 | Write Single Coil | Rejected and logged |
+| FC6 | Write Single Register | Rejected and logged |
+| FC8 | Diagnostics | Echo request supported |
+| FC15 | Write Multiple Coils | Rejected and logged |
+| FC16 | Write Multiple Registers | Rejected and logged |
+| FC17 | Report Slave ID | Supported |
+| FC22 | Mask Write Register | Rejected and logged |
+| FC23 | Read/Write Multiple Registers | Rejected and logged |
+| FC43 | Read Device Identification | Supported |
+
+Unsupported function codes are rejected with a Modbus exception response.
+
+FC3 and FC4 expose the same telemetry register values. This allows clients that expect either holding registers or input registers to retrieve the measurements.
+
 ## Modbus register map
 
 The proxy implements a selection of Solis-compatible registers.
@@ -409,7 +525,7 @@ The proxy implements a selection of Solis-compatible registers.
 | 33004–33019 | Synthetic serial number |
 | 33021 | DSP firmware subversion |
 | 33029–33030 | Lifetime PV energy |
-| 33035 | Daily energy |
+| 33035 | Daily energy (currently unavailable; returns zero) |
 | 33057–33058 | PV power |
 | 33067 | Rated apparent power |
 | 33069 | HMI firmware subversion |
@@ -417,12 +533,16 @@ The proxy implements a selection of Solis-compatible registers.
 | 33135 | Battery charge/discharge direction |
 | 33139 | Battery state of charge (SOC) |
 | 33140 | Battery state of health (SOH) |
+| 33141 | Battery voltage |
 | 33146–33147 | Home load |
 | 33149–33150 | Battery power |
 | 33263–33264 | Grid power |
 | 35000 | Inverter phase type |
 | 43010 | Maximum SOC |
 | 43011 | Minimum SOC |
+| 43019 | Battery capacity (Ah) |
+
+The register map is a selection of registers required by the current application. It is not a complete implementation of the Solis Modbus register specification.
 
 Unsupported registers return zero.
 
@@ -432,8 +552,21 @@ The serial number is synthetic and is not the serial number of a physical Solis 
 
 Victron and Solis use different sign conventions for some measurements. The proxy converts the values where required.
 
-- Grid power: Victron positive values indicate import and negative values indicate export. The proxy converts this to the Solis convention.
-- Battery power: Victron positive values indicate charging and negative values indicate discharging. The proxy provides the Solis battery direction and power representation.
+### Grid power
+
+Victron positive values indicate grid import and negative values indicate grid export.
+
+The proxy converts the grid power sign to the Solis convention.
+
+### Battery power
+
+Victron positive values indicate battery charging and negative values indicate battery discharging.
+
+The proxy provides the corresponding Solis battery power representation and charge/discharge direction.
+
+### PV power and home consumption
+
+PV power and home consumption are mapped from the available Victron measurements. The availability and accuracy of these values depend on the connected equipment and the configured Node-RED input paths.
 
 ## Data handling
 
@@ -442,8 +575,12 @@ The proxy uses cached Victron measurements.
 - Cache timeout: 30 seconds.
 - Measurements older than the timeout are considered stale.
 - The dashboard indicates whether the data is currently live or stale.
+- FC3 and FC4 return the same mapped telemetry.
 - Unsupported registers return zero.
 - Modbus write requests are rejected.
+- Write attempts are logged for monitoring and troubleshooting.
+
+The proxy does not generate new measurements when the Victron source data is unavailable. The stale-data indication helps identify missing or outdated source measurements.
 
 ## Limitations
 
@@ -454,10 +591,15 @@ This project provides a virtual Modbus interface. It does not turn the Victron s
 - The synthetic serial number is not a real Solis serial number.
 - The register map implements only the registers required by the current application.
 - Unsupported registers return zero.
+- Daily energy is currently unavailable and returns zero.
+- Some measurements depend on the connected Victron equipment and the configured input paths.
 - No Modbus write commands are forwarded to Victron.
+- Write attempts are rejected, even when they are logged.
 - Compatibility may vary between Solis models and software versions.
 
 The simulated firmware identification values are an emulation profile and are not verified firmware versions from a physical inverter.
+
+The proxy is intended for monitoring and data integration. It must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
 ## License
 
