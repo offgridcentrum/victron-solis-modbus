@@ -19,8 +19,8 @@
         "newline": "",
         "topic": "modbus",
         "base64": false,
-        "x": 190,
-        "y": 60,
+        "x": 240,
+        "y": 540,
         "wires": [
             [
                 "3be69068f7eba4dd"
@@ -39,8 +39,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 510,
-        "y": 60,
+        "x": 560,
+        "y": 540,
         "wires": [
             [
                 "5f47f0fe58c34902"
@@ -57,8 +57,8 @@
         "beserver": "reply",
         "base64": false,
         "end": false,
-        "x": 810,
-        "y": 60,
+        "x": 860,
+        "y": 540,
         "wires": []
     },
     {
@@ -86,8 +86,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 140,
-        "y": 240,
+        "x": 240,
+        "y": 860,
         "wires": [
             [
                 "99cfc5cdab7733d9"
@@ -113,8 +113,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 330,
-        "y": 240,
+        "x": 530,
+        "y": 860,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -145,8 +145,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 490,
+        "x": 230,
+        "y": 1150,
         "wires": [
             [
                 "4d115896af9f60a9"
@@ -172,8 +172,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 490,
+        "x": 530,
+        "y": 1150,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -205,8 +205,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 540,
+        "x": 230,
+        "y": 1200,
         "wires": [
             [
                 "d9e926bee0b47f84"
@@ -232,8 +232,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 540,
+        "x": 530,
+        "y": 1200,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -264,8 +264,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 590,
+        "x": 230,
+        "y": 1250,
         "wires": [
             [
                 "86051284d6da9da5"
@@ -291,8 +291,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 590,
+        "x": 530,
+        "y": 1250,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -323,8 +323,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 640,
+        "x": 230,
+        "y": 1300,
         "wires": [
             [
                 "8e3c3cade29fa7f6"
@@ -350,8 +350,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 640,
+        "x": 530,
+        "y": 1300,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -382,8 +382,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 690,
+        "x": 230,
+        "y": 1350,
         "wires": [
             [
                 "cf5c5b6b2b32a6d9"
@@ -409,8 +409,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 690,
+        "x": 530,
+        "y": 1350,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -442,8 +442,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 740,
+        "x": 230,
+        "y": 1400,
         "wires": [
             [
                 "4a9f099ed107627e"
@@ -469,8 +469,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 740,
+        "x": 530,
+        "y": 1400,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -501,8 +501,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 790,
+        "x": 230,
+        "y": 1450,
         "wires": [
             [
                 "58ae996b37c4f30f"
@@ -528,8 +528,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 790,
+        "x": 530,
+        "y": 1450,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -560,8 +560,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 840,
+        "x": 230,
+        "y": 1500,
         "wires": [
             [
                 "64467775c860a19f"
@@ -587,8 +587,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 840,
+        "x": 530,
+        "y": 1500,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -619,8 +619,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 440,
+        "x": 230,
+        "y": 1100,
         "wires": [
             [
                 "95e7ab7f68cbbcdd"
@@ -646,8 +646,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 440,
+        "x": 530,
+        "y": 1100,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -679,8 +679,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 120,
-        "y": 300,
+        "x": 220,
+        "y": 920,
         "wires": [
             [
                 "d1290dfa7db22b36"
@@ -706,8 +706,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 300,
+        "x": 530,
+        "y": 920,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -738,8 +738,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 890,
+        "x": 230,
+        "y": 1550,
         "wires": [
             [
                 "b6f6d9f2794f4436"
@@ -765,8 +765,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 890,
+        "x": 530,
+        "y": 1550,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -797,8 +797,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 940,
+        "x": 230,
+        "y": 1600,
         "wires": [
             [
                 "8a8cecf2c89daf01"
@@ -824,8 +824,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 940,
+        "x": 530,
+        "y": 1600,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -856,8 +856,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 990,
+        "x": 230,
+        "y": 1650,
         "wires": [
             [
                 "b6648c3c8b057efe"
@@ -883,8 +883,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 990,
+        "x": 530,
+        "y": 1650,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -903,8 +903,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1040,
-        "y": 460,
+        "x": 1120,
+        "y": 1120,
         "wires": []
     },
     {
@@ -924,8 +924,8 @@
         "topic": "",
         "payload": "",
         "payloadType": "date",
-        "x": 200,
-        "y": 140,
+        "x": 250,
+        "y": 620,
         "wires": [
             [
                 "0de4415299906631"
@@ -944,8 +944,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 520,
-        "y": 140,
+        "x": 570,
+        "y": 620,
         "wires": [
             [
                 "e48996370be6420a"
@@ -964,8 +964,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1240,
-        "y": 260,
+        "x": 1400,
+        "y": 680,
         "wires": []
     },
     {
@@ -985,8 +985,8 @@
         "topic": "",
         "payload": "2050",
         "payloadType": "num",
-        "x": 610,
-        "y": 180,
+        "x": 810,
+        "y": 680,
         "wires": [
             [
                 "1f7d3a8e63757779"
@@ -1006,7 +1006,7 @@
         "finalize": "",
         "libs": [],
         "x": 1290,
-        "y": 140,
+        "y": 620,
         "wires": [
             [
                 "1f7d3a8e63757779"
@@ -1041,8 +1041,8 @@
         "outputTrue": "true",
         "outputFalse": "false",
         "debounce": "2000",
-        "x": 530,
-        "y": 240,
+        "x": 230,
+        "y": 800,
         "wires": [
             [
                 "37d14003dbb2b6fd"
@@ -1068,8 +1068,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 770,
-        "y": 240,
+        "x": 510,
+        "y": 800,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1095,8 +1095,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 1040,
+        "x": 530,
+        "y": 1700,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1122,8 +1122,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 450,
-        "y": 1100,
+        "x": 530,
+        "y": 1760,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1147,8 +1147,8 @@
         "topic": "",
         "payload": "100",
         "payloadType": "num",
-        "x": 170,
-        "y": 1040,
+        "x": 270,
+        "y": 1700,
         "wires": [
             [
                 "8ab127c5f8cc3086"
@@ -1174,8 +1174,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 440,
-        "y": 1160,
+        "x": 520,
+        "y": 1820,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1194,8 +1194,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1250,
-        "y": 80,
+        "x": 1300,
+        "y": 560,
         "wires": []
     },
     {
@@ -1216,8 +1216,8 @@
         "resendOnRefresh": true,
         "templateScope": "local",
         "className": "",
-        "x": 920,
-        "y": 140,
+        "x": 970,
+        "y": 620,
         "wires": [
             [
                 "2424854adf7ede98",
@@ -1250,8 +1250,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 150,
-        "y": 1160,
+        "x": 270,
+        "y": 1820,
         "wires": [
             [
                 "a5e0604fa0413c67"
@@ -1286,8 +1286,8 @@
         "outputTrue": "true",
         "outputFalse": "false",
         "debounce": "2000",
-        "x": 140,
-        "y": 1100,
+        "x": 260,
+        "y": 1760,
         "wires": [
             [
                 "06c87891b9a508af"
@@ -1320,8 +1320,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 920,
-        "y": 620,
+        "x": 220,
+        "y": 980,
         "wires": [
             [
                 "5e4afbb3a602f21d"
@@ -1353,8 +1353,8 @@
         "outputTrue": "",
         "outputFalse": "",
         "debounce": "",
-        "x": 920,
-        "y": 680,
+        "x": 220,
+        "y": 1040,
         "wires": [
             [
                 "cb6849f8cfd3e3f1"
@@ -1380,8 +1380,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 1120,
-        "y": 680,
+        "x": 540,
+        "y": 1040,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1407,8 +1407,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 1110,
-        "y": 620,
+        "x": 530,
+        "y": 980,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1436,8 +1436,8 @@
         "topic": "Tick",
         "payload": "",
         "payloadType": "date",
-        "x": 550,
-        "y": 380,
+        "x": 1110,
+        "y": 1060,
         "wires": [
             [
                 "805b261fa9aa1c09"
@@ -1456,8 +1456,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 650,
-        "y": 1420,
+        "x": 670,
+        "y": 260,
         "wires": [
             [
                 "0e2de1834cf3c3f9"
@@ -1514,8 +1514,8 @@
         "outputFalse": "false",
         "outputOnChange": false,
         "debounce": 2000,
-        "x": 1410,
-        "y": 1300,
+        "x": 1590,
+        "y": 140,
         "wires": []
     },
     {
@@ -1526,15 +1526,15 @@
         "maxin": "1",
         "minout": "1",
         "maxout": "0",
-        "action": "scale",
+        "action": "drop",
         "round": false,
         "property": "payload",
         "name": "",
         "x": 1090,
-        "y": 1320,
+        "y": 160,
         "wires": [
             [
-                "63f1831a7e3e8e8c"
+                "7207f110ce96f257"
             ]
         ]
     },
@@ -1574,8 +1574,8 @@
         "outputFalse": "false",
         "outputOnChange": false,
         "debounce": 2000,
-        "x": 1600,
-        "y": 1460,
+        "x": 1620,
+        "y": 260,
         "wires": []
     },
     {
@@ -1595,8 +1595,8 @@
         "topic": "",
         "payload": "",
         "payloadType": "date",
-        "x": 170,
-        "y": 1540,
+        "x": 230,
+        "y": 380,
         "wires": [
             [
                 "28d670c19cf2e314",
@@ -1640,8 +1640,8 @@
         "outputFalse": "false",
         "outputOnChange": false,
         "debounce": 2000,
-        "x": 720,
-        "y": 1340,
+        "x": 680,
+        "y": 180,
         "wires": []
     },
     {
@@ -1666,7 +1666,7 @@
         "payload": "10",
         "payloadType": "num",
         "x": 250,
-        "y": 1360,
+        "y": 200,
         "wires": [
             [
                 "57c62fe3131c46b2",
@@ -1687,7 +1687,7 @@
         "finalize": "",
         "libs": [],
         "x": 700,
-        "y": 1540,
+        "y": 380,
         "wires": [
             [],
             [],
@@ -1711,7 +1711,7 @@
         "statusVal": "payload",
         "statusType": "auto",
         "x": 1310,
-        "y": 1420,
+        "y": 260,
         "wires": []
     },
     {
@@ -1736,7 +1736,7 @@
         "payload": "0",
         "payloadType": "num",
         "x": 280,
-        "y": 1300,
+        "y": 140,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1765,7 +1765,7 @@
         "payload": "1",
         "payloadType": "num",
         "x": 190,
-        "y": 1420,
+        "y": 260,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1794,7 +1794,7 @@
         "payload": "0",
         "payloadType": "num",
         "x": 200,
-        "y": 1480,
+        "y": 320,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1821,7 +1821,7 @@
         "to": "",
         "reg": false,
         "x": 1220,
-        "y": 1540,
+        "y": 380,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1841,7 +1841,7 @@
         "property": "payload",
         "name": "",
         "x": 990,
-        "y": 1540,
+        "y": 380,
         "wires": [
             [
                 "05683e19f1f9ca04"
@@ -1867,8 +1867,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 990,
-        "y": 1380,
+        "x": 1030,
+        "y": 220,
         "wires": [
             [
                 "8e20b26c284e630b"
@@ -1895,7 +1895,7 @@
         "to": "",
         "reg": false,
         "x": 1040,
-        "y": 1440,
+        "y": 280,
         "wires": [
             [
                 "8e20b26c284e630b"
@@ -1915,7 +1915,7 @@
         "finalize": "",
         "libs": [],
         "x": 1300,
-        "y": 1360,
+        "y": 200,
         "wires": [
             [
                 "2f02b6855b77c3e0"
@@ -1928,8 +1928,8 @@
         "z": "81cae8e00b2c752c",
         "name": "below the Modbus control part",
         "info": "**below the Modbus control part**",
-        "x": 820,
-        "y": 1220,
+        "x": 800,
+        "y": 40,
         "wires": []
     },
     {
@@ -1950,7 +1950,7 @@
         "allowrate": false,
         "outputs": 1,
         "x": 1560,
-        "y": 1360,
+        "y": 200,
         "wires": [
             [
                 "7b4fc5694e9de9d7"
@@ -1976,7 +1976,7 @@
         "switch_1_show_ui_input": 1,
         "switch_1_passthrough_mode": "auto_only",
         "x": 1360,
-        "y": 1220,
+        "y": 60,
         "wires": [
             [],
             [
@@ -2004,7 +2004,7 @@
         "to": "",
         "reg": false,
         "x": 590,
-        "y": 1280,
+        "y": 120,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -2029,10 +2029,55 @@
         "payload": "0",
         "payloadType": "num",
         "x": 1110,
-        "y": 1220,
+        "y": 60,
         "wires": [
             [
                 "7a459523a7cee7eb"
+            ]
+        ]
+    },
+    {
+        "id": "6ad194667b93af36",
+        "type": "comment",
+        "z": "81cae8e00b2c752c",
+        "name": "below the Modbus server and dashboard",
+        "info": "**below the Modbus control part**",
+        "x": 840,
+        "y": 480,
+        "wires": []
+    },
+    {
+        "id": "83dee6c99dbd61df",
+        "type": "comment",
+        "z": "81cae8e00b2c752c",
+        "name": "below the measurepoints and Cache",
+        "info": "**below the Modbus control part**",
+        "x": 760,
+        "y": 760,
+        "wires": []
+    },
+    {
+        "id": "7207f110ce96f257",
+        "type": "delay",
+        "z": "81cae8e00b2c752c",
+        "name": "",
+        "pauseType": "rate",
+        "timeout": "5",
+        "timeoutUnits": "seconds",
+        "rate": "1",
+        "nbRateUnits": "5",
+        "rateUnits": "second",
+        "randomFirst": "1",
+        "randomLast": "5",
+        "randomUnits": "seconds",
+        "drop": true,
+        "allowrate": false,
+        "outputs": 1,
+        "x": 1280,
+        "y": 140,
+        "wires": [
+            [
+                "63f1831a7e3e8e8c"
             ]
         ]
     },
@@ -2102,7 +2147,7 @@
         }
     },
     {
-        "id": "d03f6210efe92a61",
+        "id": "e63d31a31d65bb9c",
         "type": "global-config",
         "env": [],
         "modules": {
