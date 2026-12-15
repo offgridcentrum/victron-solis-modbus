@@ -1449,7 +1449,7 @@
         "type": "function",
         "z": "81cae8e00b2c752c",
         "name": "Solis Remote Dispatch – Victron ESS PI-regelaar",
-        "func": "\nvar registers = flow.get(\"solis_virtual_registers\") || {};\nvar now = Date.now();\n\n// --------------------------------------------------\n// PI-INSTELLINGEN (ALLEEN TIBBER)\n// --------------------------------------------------\n\nvar KP = 1.00;\nvar KI = 0.04;\n\nvar DEADBAND = 75;\nvar MAX_INTEGRAL = 7000;\nvar MAX_CORRECTION = 12000;\nvar MAX_SETPOINT = 25000;\nvar MAX_STEP = 3000;\n\n// --------------------------------------------------\n// CENTRALE BEDIENING\n// --------------------------------------------------\n\nvar enabled = flow.get(\"solis_victron_control_enabled\");\n\nif (enabled === undefined || enabled === null) {\n    enabled = false;\n}\n\nif (msg.topic === \"control_enable\") {\n    var value = Number(msg.payload);\n\n    if (value !== 0 && value !== 1) {\n        node.warn(\"control_enable verwacht 0 of 1\");\n        return null;\n    }\n\n    enabled = value === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// --------------------------------------------------\n// HANDMATIG GRIDSETPOINT\n// --------------------------------------------------\n\nif (msg.topic === \"setGridpoint\") {\n    var manualValue = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(manualValue) ||\n        Math.abs(manualValue) > MAX_SETPOINT\n    ) {\n        node.warn(\"Ongeldig setGridpoint\");\n        return null;\n    }\n\n    flow.set(\"solis_manual_gridpoint\", manualValue);\n}\n\n// --------------------------------------------------\n// HANDMATIGE STANDAARDWAARDE\n// --------------------------------------------------\n\nvar manualTarget = flow.get(\"solis_manual_gridpoint\");\n\nif (\n    manualTarget === undefined ||\n    manualTarget === null ||\n    !Number.isFinite(Number(manualTarget))\n) {\n    manualTarget = 200;\n    flow.set(\"solis_manual_gridpoint\", manualTarget);\n}\n\nmanualTarget = Number(manualTarget);\n\n// --------------------------------------------------\n// DISABLE CHARGE-VERZOEK\n// --------------------------------------------------\n\nif (msg.topic === \"disableChargeRequest\") {\n    var disableRequest = Number(msg.payload);\n\n    if (disableRequest !== 0 && disableRequest !== 1) {\n        node.warn(\"disableChargeRequest verwacht 0 of 1\");\n        return null;\n    }\n\n    flow.set(\"solis_disable_charge_request\", disableRequest);\n\n    if (!enabled) {\n        return null;\n    }\n}\n\n// --------------------------------------------------\n// HERSTEL MINIMUM SOC\n// --------------------------------------------------\n\nif (msg.topic === \"restore_min_soc\") {\n    if (Number(registers[\"44100\"] || 0) !== 0) {\n        return null;\n    }\n\n    var restoreSoc = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(restoreSoc) ||\n        restoreSoc < 0 ||\n        restoreSoc > 100\n    ) {\n        return null;\n    }\n\n    return [\n        null,\n        null,\n        {\n            topic: \"Minimum Discharge SOC\",\n            payload: restoreSoc\n        },\n        null\n    ];\n}\n\n// --------------------------------------------------\n// BRONKEUZE\n// --------------------------------------------------\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\n// --------------------------------------------------\n// STAND OFF\n// HANDMATIG 1-OP-1\n// --------------------------------------------------\n\nif (!enabled) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", null);\n    flow.set(\"solis_battery_pi_source\", null);\n    flow.set(\"solis_battery_pi_time\", 0);\n    flow.set(\"solis_battery_pi_last_output\", null);\n    flow.set(\"solis_victron_control_previous\", false);\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"OFF | Handmatig \" + manualTarget + \" W\"\n    });\n\n    return [\n        { topic: \"DESS Mode\", payload: 0 },\n        { topic: \"AC Power Setpoint\", payload: manualTarget },\n        null,\n        { topic: \"DisableCharge\", payload: 0 }\n    ];\n}\n\nflow.set(\"solis_victron_control_previous\", true);\n\n// --------------------------------------------------\n// HANDMATIGE MODUS\n// ALTIJD 1-OP-1\n// GEEN PI-CORRECTIE\n// --------------------------------------------------\n\nif (!tibberActive) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", manualTarget);\n    flow.set(\"solis_battery_pi_source\", \"Handmatig\");\n    flow.set(\"solis_battery_pi_time\", now);\n    flow.set(\"solis_battery_pi_last_output\", manualTarget);\n\n    var manualDisableCharge = Number(\n        flow.get(\"solis_disable_charge_request\") || 0\n    );\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Victron | DESS \" + manualTarget + \" W\"\n    });\n\n    return [\n        { topic: \"DESS Mode\", payload: 0 },\n        { topic: \"AC Power Setpoint\", payload: manualTarget },\n        null,\n        {\n            topic: \"DisableCharge\",\n            payload: manualDisableCharge\n        }\n    ];\n}\n\n// --------------------------------------------------\n// TIBBER SETPOINT DECODER\n// 44106 + 44107 = SIGNED 32-BIT\n// VERMOGEN IN STAPPEN VAN 10 W\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Ongeldige Tibber-vermogensregisters\");\n    return null;\n}\n\nvar unsignedPower = highWord * 65536 + lowWord;\n\nvar signedPower = unsignedPower >= 2147483648\n    ? unsignedPower - 4294967296\n    : unsignedPower;\n\nvar targetW = signedPower * 10;\n\ntargetW = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, targetW)\n);\n\n// --------------------------------------------------\n// BATTERIJFEEDBACK\n// POSITIEF = LADEN\n// NEGATIEF = ONTLADEN\n// --------------------------------------------------\n\nvar actualBatteryW = Number(flow.get(\"solis_batteryW\"));\nvar batteryTimestamp = Number(flow.get(\"solis_ts_batteryW\") || 0);\nvar batteryAge = now - batteryTimestamp;\n\nvar batteryValid =\n    Number.isFinite(actualBatteryW) &&\n    batteryTimestamp > 0 &&\n    batteryAge >= 0 &&\n    batteryAge <= 30000;\n\n// --------------------------------------------------\n// PI-STATUS\n// --------------------------------------------------\n\nvar integral = Number(\n    flow.get(\"solis_battery_pi_integral\") || 0\n);\n\nvar previousTarget = flow.get(\"solis_battery_pi_target\");\nvar previousSource = flow.get(\"solis_battery_pi_source\");\nvar previousTime = Number(\n    flow.get(\"solis_battery_pi_time\") || 0\n);\n\nvar lastOutput = flow.get(\"solis_battery_pi_last_output\");\n\n// --------------------------------------------------\n// RESET BIJ NIEUW DOEL OF BRON\n// --------------------------------------------------\n\nif (\n    previousTarget !== targetW ||\n    previousSource !== \"Tibber\"\n) {\n    integral = 0;\n    previousTime = now;\n    lastOutput = null;\n}\n\n// --------------------------------------------------\n// PI-BEREKENING\n// --------------------------------------------------\n\nvar correctedSetpoint = targetW;\nvar errorW = 0;\nvar proportional = 0;\n\nif (batteryValid) {\n\n    errorW = targetW - actualBatteryW;\n\n    if (Math.abs(errorW) < DEADBAND) {\n        errorW = 0;\n    }\n\n    var dt = previousTime > 0\n        ? (now - previousTime) / 1000\n        : 10;\n\n    dt = Math.max(0, Math.min(15, dt));\n\n    proportional = KP * errorW;\n\n    var candidateIntegral =\n        integral + KI * errorW * dt;\n\n    candidateIntegral = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, candidateIntegral)\n    );\n\n    var candidateCorrection =\n        proportional + candidateIntegral;\n\n    // ANTI-WINDUP\n    if (\n        Math.abs(candidateCorrection) < MAX_CORRECTION ||\n        (candidateCorrection > MAX_CORRECTION && errorW < 0) ||\n        (candidateCorrection < -MAX_CORRECTION && errorW > 0)\n    ) {\n        integral = candidateIntegral;\n    }\n\n    var correction = proportional + integral;\n\n    correction = Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, correction)\n    );\n\n    correctedSetpoint = targetW + correction;\n}\n\n// --------------------------------------------------\n// ABSOLUTE BEGRENZING\n// --------------------------------------------------\n\ncorrectedSetpoint = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, correctedSetpoint)\n);\n\n// --------------------------------------------------\n// BEGRENZING SETPOINT-STAP\n// --------------------------------------------------\n\nif (\n    batteryValid &&\n    lastOutput !== null &&\n    lastOutput !== undefined &&\n    Number.isFinite(Number(lastOutput))\n) {\n    var difference =\n        correctedSetpoint - Number(lastOutput);\n\n    difference = Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, difference)\n    );\n\n    correctedSetpoint = Number(lastOutput) + difference;\n}\n\ncorrectedSetpoint = Math.round(correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_battery_pi_integral\", integral);\nflow.set(\"solis_battery_pi_target\", targetW);\nflow.set(\"solis_battery_pi_source\", \"Tibber\");\nflow.set(\"solis_battery_pi_time\", now);\nflow.set(\"solis_battery_pi_last_output\", correctedSetpoint);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\n// DESS UIT BIJ TIBBER\n\nvar msg1 = {\n    topic: \"DESS Mode\",\n    payload: 1\n};\n\nvar msg2 = {\n    topic: \"AC Power Setpoint\",\n    payload: correctedSetpoint\n};\n\n// MINIMUM DISCHARGE SOC\n// UITSLUITEND BIJ TIBBER\n\nvar msg3 = null;\nvar minSoc = Number(registers[\"44109\"]);\n\nif (\n    Number.isFinite(minSoc) &&\n    minSoc >= 0 &&\n    minSoc <= 100\n) {\n    msg3 = {\n        topic: \"Minimum Discharge SOC\",\n        payload: minSoc\n    };\n}\n\nvar disableCharge = Number(\n    flow.get(\"solis_disable_charge_request\") || 0\n);\n\nvar msg4 = {\n    topic: \"DisableCharge\",\n    payload: disableCharge\n};\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: batteryValid ? \"green\" : \"yellow\",\n    shape: batteryValid ? \"dot\" : \"ring\",\n    text:\n        \"Tibber\" +\n        \" | doel \" + targetW + \" W\" +\n        \" | batterij \" +\n        (batteryValid ? actualBatteryW + \" W\" : \"GEEN FEEDBACK\") +\n        \" | fout \" + Math.round(errorW) + \" W\" +\n        \" | correctie \" + Math.round(correctedSetpoint - targetW) + \" W\" +\n        \" | ESS \" + correctedSetpoint + \" W\"\n});\n\nreturn [msg1, msg2, msg3, msg4];\n",
+        "func": "\nvar registers = flow.get(\"solis_virtual_registers\") || {};\nvar now = Date.now();\n\n// --------------------------------------------------\n// PI-INSTELLINGEN (ALLEEN TIBBER)\n// --------------------------------------------------\n\nvar KP = 1.00;\nvar KI = 0.04;\n\nvar DEADBAND = 75;\nvar MAX_INTEGRAL = 7000;\nvar MAX_CORRECTION = 12000;\nvar MAX_SETPOINT = 25000;\nvar MAX_STEP = 3000;\n\n// --------------------------------------------------\n// CENTRALE BEDIENING\n// --------------------------------------------------\n\nvar enabled = flow.get(\"solis_victron_control_enabled\");\n\nif (enabled === undefined || enabled === null) {\n    enabled = false;\n}\n\nif (msg.topic === \"control_enable\") {\n    var value = Number(msg.payload);\n\n    if (value !== 0 && value !== 1) {\n        node.warn(\"control_enable verwacht 0 of 1\");\n        return null;\n    }\n\n    enabled = value === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// --------------------------------------------------\n// HANDMATIG GRIDSETPOINT\n// --------------------------------------------------\n\nif (msg.topic === \"setGridpoint\") {\n    var manualValue = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(manualValue) ||\n        Math.abs(manualValue) > MAX_SETPOINT\n    ) {\n        node.warn(\"Ongeldig setGridpoint\");\n        return null;\n    }\n\n    flow.set(\"solis_manual_gridpoint\", manualValue);\n}\n\n// --------------------------------------------------\n// HANDMATIGE STANDAARDWAARDE\n// --------------------------------------------------\n\nvar manualTarget = flow.get(\"solis_manual_gridpoint\");\n\nif (\n    manualTarget === undefined ||\n    manualTarget === null ||\n    !Number.isFinite(Number(manualTarget))\n) {\n    manualTarget = 200;\n    flow.set(\"solis_manual_gridpoint\", manualTarget);\n}\n\nmanualTarget = Number(manualTarget);\n\n// --------------------------------------------------\n// DISABLE CHARGE-VERZOEK\n// --------------------------------------------------\n\nif (msg.topic === \"disableChargeRequest\") {\n    var disableRequest = Number(msg.payload);\n\n    if (disableRequest !== 0 && disableRequest !== 1) {\n        node.warn(\"disableChargeRequest verwacht 0 of 1\");\n        return null;\n    }\n\n    flow.set(\"solis_disable_charge_request\", disableRequest);\n\n    if (!enabled) {\n        return null;\n    }\n}\n\n// --------------------------------------------------\n// HERSTEL MINIMUM SOC\n// --------------------------------------------------\n\nif (msg.topic === \"restore_min_soc\") {\n    if (Number(registers[\"44100\"] || 0) !== 0) {\n        return null;\n    }\n\n    var restoreSoc = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(restoreSoc) ||\n        restoreSoc < 0 ||\n        restoreSoc > 100\n    ) {\n        return null;\n    }\n\n    return [\n        null,\n        null,\n        {\n            topic: \"Minimum Discharge SOC\",\n            payload: restoreSoc\n        },\n        null\n    ];\n}\n\n// --------------------------------------------------\n// BRONKEUZE\n// --------------------------------------------------\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\n// --------------------------------------------------\n// STAND OFF\n// HANDMATIG 1-OP-1\n// DISABLE CHARGE ALTIJD 0\n// --------------------------------------------------\n\nif (!enabled) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", null);\n    flow.set(\"solis_battery_pi_source\", null);\n    flow.set(\"solis_battery_pi_time\", 0);\n    flow.set(\"solis_battery_pi_last_output\", null);\n    flow.set(\"solis_victron_control_previous\", false);\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"OFF | Handmatig \" + manualTarget + \" W\"\n    });\n\n   return [\n    { topic: \"DESS Mode\", payload: 0 },\n    { topic: \"AC Power Setpoint\", payload: 0 },\n    null,\n    { topic: \"DisableCharge\", payload: 0 }\n];\n}\n\nflow.set(\"solis_victron_control_previous\", true);\n\n// --------------------------------------------------\n// HANDMATIGE MODUS\n// ALTIJD 1-OP-1\n// GEEN PI-CORRECTIE\n// DISABLE CHARGE ALTIJD 0\n// --------------------------------------------------\n\nif (!tibberActive) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", manualTarget);\n    flow.set(\"solis_battery_pi_source\", \"Handmatig\");\n    flow.set(\"solis_battery_pi_time\", now);\n    flow.set(\"solis_battery_pi_last_output\", manualTarget);\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Victron | DESS \" + manualTarget + \" W\"\n    });\n\n    return [\n        { topic: \"DESS Mode\", payload: 0 },\n        { topic: \"AC Power Setpoint\", payload: manualTarget },\n        null,\n        { topic: \"DisableCharge\", payload: 0 }\n    ];\n}\n\n// --------------------------------------------------\n// TIBBER SETPOINT DECODER\n// 44106 + 44107 = SIGNED 32-BIT\n// VERMOGEN IN STAPPEN VAN 10 W\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Ongeldige Tibber-vermogensregisters\");\n    return null;\n}\n\nvar unsignedPower = highWord * 65536 + lowWord;\n\nvar signedPower = unsignedPower >= 2147483648\n    ? unsignedPower - 4294967296\n    : unsignedPower;\n\nvar targetW = signedPower * 10;\n\ntargetW = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, targetW)\n);\n\n// --------------------------------------------------\n// BATTERIJFEEDBACK\n// POSITIEF = LADEN\n// NEGATIEF = ONTLADEN\n// --------------------------------------------------\n\nvar actualBatteryW = Number(flow.get(\"solis_batteryW\"));\nvar batteryTimestamp = Number(flow.get(\"solis_ts_batteryW\") || 0);\nvar batteryAge = now - batteryTimestamp;\n\nvar batteryValid =\n    Number.isFinite(actualBatteryW) &&\n    batteryTimestamp > 0 &&\n    batteryAge >= 0 &&\n    batteryAge <= 30000;\n\n// --------------------------------------------------\n// PI-STATUS\n// --------------------------------------------------\n\nvar integral = Number(\n    flow.get(\"solis_battery_pi_integral\") || 0\n);\n\nvar previousTarget = flow.get(\"solis_battery_pi_target\");\nvar previousSource = flow.get(\"solis_battery_pi_source\");\nvar previousTime = Number(\n    flow.get(\"solis_battery_pi_time\") || 0\n);\n\nvar lastOutput = flow.get(\"solis_battery_pi_last_output\");\n\n// --------------------------------------------------\n// RESET BIJ NIEUW DOEL OF BRON\n// --------------------------------------------------\n\nif (\n    previousTarget !== targetW ||\n    previousSource !== \"Tibber\"\n) {\n    integral = 0;\n    previousTime = now;\n    lastOutput = null;\n}\n\n// --------------------------------------------------\n// PI-BEREKENING\n// --------------------------------------------------\n\nvar correctedSetpoint = targetW;\nvar errorW = 0;\nvar proportional = 0;\n\nif (batteryValid) {\n\n    errorW = targetW - actualBatteryW;\n\n    if (Math.abs(errorW) < DEADBAND) {\n        errorW = 0;\n    }\n\n    var dt = previousTime > 0\n        ? (now - previousTime) / 1000\n        : 10;\n\n    dt = Math.max(0, Math.min(15, dt));\n\n    proportional = KP * errorW;\n\n    var candidateIntegral =\n        integral + KI * errorW * dt;\n\n    candidateIntegral = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, candidateIntegral)\n    );\n\n    var candidateCorrection =\n        proportional + candidateIntegral;\n\n    // ANTI-WINDUP\n    if (\n        Math.abs(candidateCorrection) < MAX_CORRECTION ||\n        (candidateCorrection > MAX_CORRECTION && errorW < 0) ||\n        (candidateCorrection < -MAX_CORRECTION && errorW > 0)\n    ) {\n        integral = candidateIntegral;\n    }\n\n    var correction = proportional + integral;\n\n    correction = Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, correction)\n    );\n\n    correctedSetpoint = targetW + correction;\n}\n\n// --------------------------------------------------\n// ABSOLUTE BEGRENZING\n// --------------------------------------------------\n\ncorrectedSetpoint = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, correctedSetpoint)\n);\n\n// --------------------------------------------------\n// BEGRENZING SETPOINT-STAP\n// --------------------------------------------------\n\nif (\n    batteryValid &&\n    lastOutput !== null &&\n    lastOutput !== undefined &&\n    Number.isFinite(Number(lastOutput))\n) {\n    var difference =\n        correctedSetpoint - Number(lastOutput);\n\n    difference = Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, difference)\n    );\n\n    correctedSetpoint = Number(lastOutput) + difference;\n}\n\ncorrectedSetpoint = Math.round(correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_battery_pi_integral\", integral);\nflow.set(\"solis_battery_pi_target\", targetW);\nflow.set(\"solis_battery_pi_source\", \"Tibber\");\nflow.set(\"solis_battery_pi_time\", now);\nflow.set(\"solis_battery_pi_last_output\", correctedSetpoint);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\n// DESS UIT BIJ TIBBER\n\nvar msg1 = {\n    topic: \"DESS Mode\",\n    payload: 1\n};\n\nvar msg2 = {\n    topic: \"AC Power Setpoint\",\n    payload: correctedSetpoint\n};\n\n// MINIMUM DISCHARGE SOC\n// UITSLUITEND BIJ TIBBER\n\nvar msg3 = null;\nvar minSoc = Number(registers[\"44109\"]);\n\nif (\n    Number.isFinite(minSoc) &&\n    minSoc >= 0 &&\n    minSoc <= 100\n) {\n    msg3 = {\n        topic: \"Minimum Discharge SOC\",\n        payload: minSoc\n    };\n}\n\n// DISABLE CHARGE\n// ALLEEN TIBBER GEBRUIKT DE OPGESLAGEN WAARDE\n\nvar disableCharge = Number(\n    flow.get(\"solis_disable_charge_request\") || 0\n);\n\nvar msg4 = {\n    topic: \"DisableCharge\",\n    payload: disableCharge\n};\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: batteryValid ? \"green\" : \"yellow\",\n    shape: batteryValid ? \"dot\" : \"ring\",\n    text:\n        \"Tibber\" +\n        \" | doel \" + targetW + \" W\" +\n        \" | batterij \" +\n        (batteryValid ? actualBatteryW + \" W\" : \"GEEN FEEDBACK\") +\n        \" | fout \" + Math.round(errorW) + \" W\" +\n        \" | correctie \" + Math.round(correctedSetpoint - targetW) + \" W\" +\n        \" | ESS \" + correctedSetpoint + \" W\"\n});\n\nreturn [msg1, msg2, msg3, msg4];\n",
         "outputs": 4,
         "timeout": 0,
         "noerr": 0,
@@ -1457,7 +1457,7 @@
         "finalize": "",
         "libs": [],
         "x": 650,
-        "y": 1360,
+        "y": 1420,
         "wires": [
             [
                 "0e2de1834cf3c3f9"
@@ -1515,7 +1515,7 @@
         "outputOnChange": false,
         "debounce": 2000,
         "x": 1410,
-        "y": 1240,
+        "y": 1300,
         "wires": []
     },
     {
@@ -1531,7 +1531,7 @@
         "property": "payload",
         "name": "",
         "x": 1090,
-        "y": 1260,
+        "y": 1320,
         "wires": [
             [
                 "63f1831a7e3e8e8c"
@@ -1575,7 +1575,7 @@
         "outputOnChange": false,
         "debounce": 2000,
         "x": 1600,
-        "y": 1400,
+        "y": 1460,
         "wires": []
     },
     {
@@ -1596,7 +1596,7 @@
         "payload": "",
         "payloadType": "date",
         "x": 170,
-        "y": 1480,
+        "y": 1540,
         "wires": [
             [
                 "28d670c19cf2e314",
@@ -1641,7 +1641,7 @@
         "outputOnChange": false,
         "debounce": 2000,
         "x": 720,
-        "y": 1280,
+        "y": 1340,
         "wires": []
     },
     {
@@ -1666,7 +1666,7 @@
         "payload": "10",
         "payloadType": "num",
         "x": 250,
-        "y": 1300,
+        "y": 1360,
         "wires": [
             [
                 "57c62fe3131c46b2",
@@ -1687,7 +1687,7 @@
         "finalize": "",
         "libs": [],
         "x": 700,
-        "y": 1480,
+        "y": 1540,
         "wires": [
             [],
             [],
@@ -1711,7 +1711,7 @@
         "statusVal": "payload",
         "statusType": "auto",
         "x": 1310,
-        "y": 1360,
+        "y": 1420,
         "wires": []
     },
     {
@@ -1736,7 +1736,7 @@
         "payload": "0",
         "payloadType": "num",
         "x": 280,
-        "y": 1240,
+        "y": 1300,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1765,7 +1765,7 @@
         "payload": "1",
         "payloadType": "num",
         "x": 190,
-        "y": 1360,
+        "y": 1420,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1794,7 +1794,7 @@
         "payload": "0",
         "payloadType": "num",
         "x": 200,
-        "y": 1420,
+        "y": 1480,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1821,7 +1821,7 @@
         "to": "",
         "reg": false,
         "x": 1220,
-        "y": 1480,
+        "y": 1540,
         "wires": [
             [
                 "28d670c19cf2e314"
@@ -1841,7 +1841,7 @@
         "property": "payload",
         "name": "",
         "x": 990,
-        "y": 1480,
+        "y": 1540,
         "wires": [
             [
                 "05683e19f1f9ca04"
@@ -1852,7 +1852,7 @@
         "id": "bb4a3d31454af16e",
         "type": "change",
         "z": "81cae8e00b2c752c",
-        "name": "Tag disableChargeRequest",
+        "name": "Tag setpoint",
         "rules": [
             {
                 "t": "set",
@@ -1867,8 +1867,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 1040,
-        "y": 1320,
+        "x": 990,
+        "y": 1380,
         "wires": [
             [
                 "8e20b26c284e630b"
@@ -1895,7 +1895,7 @@
         "to": "",
         "reg": false,
         "x": 1040,
-        "y": 1380,
+        "y": 1440,
         "wires": [
             [
                 "8e20b26c284e630b"
@@ -1907,7 +1907,7 @@
         "type": "function",
         "z": "81cae8e00b2c752c",
         "name": "Charge Control",
-        "func": "\nvar now = Date.now();\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nvar KP = 1.00;\nvar KI = 0.015;\n\nvar DEADBAND = 50;\nvar MAX_INTEGRAL = 10000;\nvar MAX_CORRECTION = 15000;\nvar MAX_STEP = 1500;\nvar MAX_SETPOINT = 15000;\nvar MAX_BATTERY_TARGET = 15000;\nvar MAX_DATA_AGE = 30000;\n\n// --------------------------------------------------\n// DISABLE CHARGE STATUS\n// --------------------------------------------------\n\nvar active = Number(\n    flow.get(\"solis_disable_charge_request\") || 0\n);\n\n// --------------------------------------------------\n// DISABLE CHARGE AAN / UIT\n// --------------------------------------------------\n\nif (msg.topic === \"disable charge\") {\n\n    var disableCharge = Number(msg.payload);\n\n    if (disableCharge !== 0 && disableCharge !== 1) {\n        node.warn(\"Ongeldige disable charge waarde\");\n        return null;\n    }\n\n    var previousActive = active;\n\n    flow.set(\"solis_disable_charge_request\", disableCharge);\n    active = disableCharge;\n\n    // Overgang OFF -> ON\n    if (active === 1 && previousActive === 0) {\n\n        flow.set(\"solis_zero_pi_integral\", 0);\n        flow.set(\"solis_zero_pi_time\", now);\n        flow.set(\"solis_zero_pi_last_output\", 0);\n\n        node.status({\n            fill: \"blue\",\n            shape: \"dot\",\n            text: \"PV-regeling gestart\"\n        });\n\n        return {\n            topic: \"AC Power Setpoint\",\n            payload: 0\n        };\n    }\n\n    // Overgang ON -> OFF\n    if (active === 0 && previousActive === 1) {\n\n        flow.set(\"solis_zero_pi_integral\", 0);\n        flow.set(\"solis_zero_pi_time\", 0);\n        flow.set(\"solis_zero_pi_last_output\", null);\n\n        var restoreSetpoint = Number(\n            flow.get(\"solis_last_gridpoint\")\n        );\n\n        if (!Number.isFinite(restoreSetpoint)) {\n            return null;\n        }\n\n        node.status({\n            fill: \"grey\",\n            shape: \"ring\",\n            text: \"PV-regeling uit | normaal setpoint\"\n        });\n\n        return {\n            topic: \"AC Power Setpoint\",\n            payload: restoreSetpoint\n        };\n    }\n\n    // Herhaald ON: PI-regeling verder uitvoeren\n}\n\n// --------------------------------------------------\n// NORMAAL GRIDSETPOINT ONTVANGEN\n// --------------------------------------------------\n\nif (msg.topic === \"setpoint\") {\n\n    var setpoint = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(setpoint)\n    ) {\n        node.warn(\"Ongeldig gridsetpoint\");\n        return null;\n    }\n\n    flow.set(\"solis_last_gridpoint\", setpoint);\n\n    // Tijdens PV-regeling niet uitvoeren\n    if (active === 1) {\n        return null;\n    }\n\n    return {\n        topic: \"AC Power Setpoint\",\n        payload: setpoint\n    };\n}\n\n// --------------------------------------------------\n// ALLEEN REGELEN BIJ DISABLE CHARGE\n// --------------------------------------------------\n\nif (active !== 1) {\n    return null;\n}\n\n// --------------------------------------------------\n// VIC​​TRON FLOWDATA\n// --------------------------------------------------\n\nvar pvW = Number(flow.get(\"solis_pvW\"));\nvar houseW = Number(flow.get(\"solis_homeLoadW\"));\nvar actualBatteryW = Number(flow.get(\"solis_batteryW\"));\nvar gridW = Number(flow.get(\"solis_gridTotal\"));\n\n// --------------------------------------------------\n// DATA-ACTUALITEIT CONTROLEREN\n// --------------------------------------------------\n\nvar pvTimestamp = Number(flow.get(\"solis_ts_pvW\") || 0);\nvar houseTimestamp = Number(flow.get(\"solis_ts_homeLoadW\") || 0);\nvar batteryTimestamp = Number(flow.get(\"solis_ts_batteryW\") || 0);\nvar gridTimestamp = Number(flow.get(\"solis_ts_gridTotal\") || 0);\n\nfunction isFresh(value, timestamp) {\n    var age = now - timestamp;\n\n    return Number.isFinite(value) &&\n        timestamp > 0 &&\n        age >= 0 &&\n        age <= MAX_DATA_AGE;\n}\n\nvar pvValid = isFresh(pvW, pvTimestamp);\nvar houseValid = isFresh(houseW, houseTimestamp);\nvar batteryValid = isFresh(actualBatteryW, batteryTimestamp);\nvar gridValid = isFresh(gridW, gridTimestamp);\n\n// --------------------------------------------------\n// VEILIGHEIDSCONTROLE\n// --------------------------------------------------\n\nif (!pvValid || !houseValid || !batteryValid || !gridValid) {\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text:\n            \"PV-regeling | data ontbreekt of verouderd\" +\n            \" | PV:\" + (pvValid ? \"OK\" : \"FOUT\") +\n            \" huis:\" + (houseValid ? \"OK\" : \"FOUT\") +\n            \" accu:\" + (batteryValid ? \"OK\" : \"FOUT\") +\n            \" net:\" + (gridValid ? \"OK\" : \"FOUT\")\n    });\n\n    return null;\n}\n\n// --------------------------------------------------\n// BESCHIKBAAR PV-OVERSCHOT\n// PV EERST NAAR HET HUIS\n// REST NAAR DE ACCU\n// --------------------------------------------------\n\nvar pvSurplusW = Math.max(\n    0,\n    pvW - houseW\n);\n\nvar targetBatteryW = Math.min(\n    MAX_BATTERY_TARGET,\n    pvSurplusW\n);\n\n// --------------------------------------------------\n// PI-STATUS\n// --------------------------------------------------\n\nvar integral = Number(\n    flow.get(\"solis_zero_pi_integral\") || 0\n);\n\nvar previousTime = Number(\n    flow.get(\"solis_zero_pi_time\") || 0\n);\n\nvar lastOutput = flow.get(\"solis_zero_pi_last_output\");\n\n// --------------------------------------------------\n// FOUTBEREKENING\n// Positief = accu moet meer laden\n// Negatief = accu moet minder laden\n// --------------------------------------------------\n\nvar errorW = targetBatteryW - actualBatteryW;\n\nif (Math.abs(errorW) < DEADBAND) {\n    errorW = 0;\n}\n\n// Tijd tussen regelcycli\nvar dt = previousTime > 0\n    ? (now - previousTime) / 1000\n    : 1;\n\ndt = Math.max(0, Math.min(5, dt));\n\n// --------------------------------------------------\n// PI-REGELAAR\n// --------------------------------------------------\n\nvar proportional = KP * errorW;\n\nvar candidateIntegral =\n    integral + KI * errorW * dt;\n\ncandidateIntegral = Math.max(\n    -MAX_INTEGRAL,\n    Math.min(MAX_INTEGRAL, candidateIntegral)\n);\n\nvar candidateCorrection =\n    proportional + candidateIntegral;\n\n// Anti-windup\nif (\n    Math.abs(candidateCorrection) < MAX_CORRECTION ||\n    (candidateCorrection > MAX_CORRECTION && errorW < 0) ||\n    (candidateCorrection < -MAX_CORRECTION && errorW > 0)\n) {\n    integral = candidateIntegral;\n}\n\nvar correction = proportional + integral;\n\ncorrection = Math.max(\n    -MAX_CORRECTION,\n    Math.min(MAX_CORRECTION, correction)\n);\n\n// --------------------------------------------------\n// ESS GRIDSETPOINT\n// Positieve correctie = meer laden\n// Negatieve correctie = minder laden\n// --------------------------------------------------\n\nvar correctedSetpoint = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, correction)\n);\n\n// --------------------------------------------------\n// MAXIMALE SETPOINTSTAP\n// --------------------------------------------------\n\nif (\n    lastOutput !== null &&\n    lastOutput !== undefined &&\n    Number.isFinite(Number(lastOutput))\n) {\n\n    var difference =\n        correctedSetpoint - Number(lastOutput);\n\n    difference = Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, difference)\n    );\n\n    correctedSetpoint =\n        Number(lastOutput) + difference;\n}\n\ncorrectedSetpoint = Math.round(correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_zero_pi_integral\", integral);\nflow.set(\"solis_zero_pi_time\", now);\nflow.set(\"solis_zero_pi_last_output\", correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text:\n        \"PV-regeling\" +\n        \" | PV \" + Math.round(pvW) + \" W\" +\n        \" | huis \" + Math.round(houseW) + \" W\" +\n        \" | overschot \" + Math.round(pvSurplusW) + \" W\" +\n        \" | doel accu \" + Math.round(targetBatteryW) + \" W\" +\n        \" | accu \" + Math.round(actualBatteryW) + \" W\" +\n        \" | net \" + Math.round(gridW) + \" W\" +\n        \" | fout \" + Math.round(errorW) + \" W\" +\n        \" | ESS \" + correctedSetpoint + \" W\"\n});\n\n// --------------------------------------------------\n// UITGANG\n// --------------------------------------------------\n\nreturn {\n    topic: \"AC Power Setpoint\",\n    payload: correctedSetpoint\n};\n",
+        "func": "\nvar now = Date.now();\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nvar KP = 1.00;\nvar KI = 0.015;\n\nvar DEADBAND = 50;\nvar MAX_INTEGRAL = 10000;\nvar MAX_CORRECTION = 15000;\nvar MAX_STEP = 1500;\nvar MAX_SETPOINT = 15000;\nvar MAX_BATTERY_TARGET = 15000;\nvar MAX_DATA_AGE = 30000;\n\n// --------------------------------------------------\n// DISABLE CHARGE STATUS\n// --------------------------------------------------\n\nvar active = Number(\n    flow.get(\"solis_disable_charge_request\") || 0\n);\n\n// --------------------------------------------------\n// DISABLE CHARGE AAN / UIT\n// --------------------------------------------------\n\nif (msg.topic === \"disable charge\") {\n\n    var disableCharge = Number(msg.payload);\n\n    if (disableCharge !== 0 && disableCharge !== 1) {\n        node.warn(\"Ongeldige disable charge waarde\");\n        return null;\n    }\n\n    var previousActive = active;\n\n    flow.set(\"solis_disable_charge_request\", disableCharge);\n    active = disableCharge;\n\n    // Overgang OFF -> ON\n    if (active === 1 && previousActive === 0) {\n\n        flow.set(\"solis_zero_pi_integral\", 0);\n        flow.set(\"solis_zero_pi_time\", now);\n        flow.set(\"solis_zero_pi_last_output\", 0);\n\n        node.status({\n            fill: \"blue\",\n            shape: \"dot\",\n            text: \"PV-regeling gestart\"\n        });\n\n        return {\n            topic: \"AC Power Setpoint\",\n            payload: 0\n        };\n    }\n\n    // Iedere trigger met disable charge = 0\n    if (active === 0) {\n\n        flow.set(\"solis_zero_pi_integral\", 0);\n        flow.set(\"solis_zero_pi_time\", 0);\n        flow.set(\"solis_zero_pi_last_output\", null);\n\n        node.status({\n            fill: \"grey\",\n            shape: \"ring\",\n            text: \"PV-regeling uit | Setpoint 0 W\"\n        });\n\n        return {\n            topic: \"AC Power Setpoint\",\n            payload: 0\n        };\n    }\n\n    // Bij herhaald ON gaat de PI-regeling verder.\n}\n\n// --------------------------------------------------\n// NORMAAL GRIDSETPOINT ONTVANGEN\n// --------------------------------------------------\n\nif (msg.topic === \"setpoint\") {\n\n    var setpoint = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(setpoint)\n    ) {\n        node.warn(\"Ongeldig gridsetpoint\");\n        return null;\n    }\n\n    flow.set(\"solis_last_gridpoint\", setpoint);\n\n    // Tijdens PV-regeling niet uitvoeren.\n    if (active === 1) {\n        // De PI-regeling wordt hieronder uitgevoerd.\n    } else {\n        node.status({\n            fill: \"grey\",\n            shape: \"ring\",\n            text: \"Handmatig | Setpoint \" + setpoint + \" W\"\n        });\n\n        return {\n            topic: \"AC Power Setpoint\",\n            payload: setpoint\n        };\n    }\n}\n\n// --------------------------------------------------\n// REGELING UIT\n// Iedere overige geldige trigger stuurt opnieuw 0.\n// --------------------------------------------------\n\nif (active !== 1) {\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"PV-regeling uit | Setpoint 0 W\"\n    });\n\n    return {\n        topic: \"AC Power Setpoint\",\n        payload: 0\n    };\n}\n\n// --------------------------------------------------\n// VICTRON FLOWDATA\n// --------------------------------------------------\n\nvar pvW = Number(flow.get(\"solis_pvW\"));\nvar houseW = Number(flow.get(\"solis_homeLoadW\"));\nvar actualBatteryW = Number(flow.get(\"solis_batteryW\"));\nvar gridW = Number(flow.get(\"solis_gridTotal\"));\n\n// --------------------------------------------------\n// DATA-ACTUALITEIT CONTROLEREN\n// --------------------------------------------------\n\nvar pvTimestamp = Number(flow.get(\"solis_ts_pvW\") || 0);\nvar houseTimestamp = Number(flow.get(\"solis_ts_homeLoadW\") || 0);\nvar batteryTimestamp = Number(flow.get(\"solis_ts_batteryW\") || 0);\nvar gridTimestamp = Number(flow.get(\"solis_ts_gridTotal\") || 0);\n\nfunction isFresh(value, timestamp) {\n    var age = now - timestamp;\n\n    return Number.isFinite(value) &&\n        timestamp > 0 &&\n        age >= 0 &&\n        age <= MAX_DATA_AGE;\n}\n\nvar pvValid = isFresh(pvW, pvTimestamp);\nvar houseValid = isFresh(houseW, houseTimestamp);\nvar batteryValid = isFresh(actualBatteryW, batteryTimestamp);\nvar gridValid = isFresh(gridW, gridTimestamp);\n\n// --------------------------------------------------\n// VEILIGHEIDSCONTROLE\n// --------------------------------------------------\n\nif (!pvValid || !houseValid || !batteryValid || !gridValid) {\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text:\n            \"PV-regeling | data ontbreekt of verouderd\" +\n            \" | PV:\" + (pvValid ? \"OK\" : \"FOUT\") +\n            \" huis:\" + (houseValid ? \"OK\" : \"FOUT\") +\n            \" accu:\" + (batteryValid ? \"OK\" : \"FOUT\") +\n            \" net:\" + (gridValid ? \"OK\" : \"FOUT\")\n    });\n\n    return null;\n}\n\n// --------------------------------------------------\n// BESCHIKBAAR PV-OVERSCHOT\n// PV EERST NAAR HET HUIS\n// REST NAAR DE ACCU\n// --------------------------------------------------\n\nvar pvSurplusW = Math.max(\n    0,\n    pvW - houseW\n);\n\nvar targetBatteryW = Math.min(\n    MAX_BATTERY_TARGET,\n    pvSurplusW\n);\n\n// --------------------------------------------------\n// PI-STATUS\n// --------------------------------------------------\n\nvar integral = Number(\n    flow.get(\"solis_zero_pi_integral\") || 0\n);\n\nvar previousTime = Number(\n    flow.get(\"solis_zero_pi_time\") || 0\n);\n\nvar lastOutput = flow.get(\"solis_zero_pi_last_output\");\n\n// --------------------------------------------------\n// FOUTBEREKENING\n// Positief = accu moet meer laden\n// Negatief = accu moet minder laden\n// --------------------------------------------------\n\nvar errorW = targetBatteryW - actualBatteryW;\n\nif (Math.abs(errorW) < DEADBAND) {\n    errorW = 0;\n}\n\n// Tijd tussen regelcycli\nvar dt = previousTime > 0\n    ? (now - previousTime) / 1000\n    : 1;\n\ndt = Math.max(0, Math.min(5, dt));\n\n// --------------------------------------------------\n// PI-REGELAAR\n// --------------------------------------------------\n\nvar proportional = KP * errorW;\n\nvar candidateIntegral =\n    integral + KI * errorW * dt;\n\ncandidateIntegral = Math.max(\n    -MAX_INTEGRAL,\n    Math.min(MAX_INTEGRAL, candidateIntegral)\n);\n\nvar candidateCorrection =\n    proportional + candidateIntegral;\n\n// Anti-windup\nif (\n    Math.abs(candidateCorrection) < MAX_CORRECTION ||\n    (candidateCorrection > MAX_CORRECTION && errorW < 0) ||\n    (candidateCorrection < -MAX_CORRECTION && errorW > 0)\n) {\n    integral = candidateIntegral;\n}\n\nvar correction = proportional + integral;\n\ncorrection = Math.max(\n    -MAX_CORRECTION,\n    Math.min(MAX_CORRECTION, correction)\n);\n\n// --------------------------------------------------\n// ESS GRIDSETPOINT\n// Positieve correctie = meer laden\n// Negatieve correctie = minder laden\n// --------------------------------------------------\n\nvar correctedSetpoint = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, correction)\n);\n\n// --------------------------------------------------\n// MAXIMALE SETPOINTSTAP\n// --------------------------------------------------\n\nif (\n    lastOutput !== null &&\n    lastOutput !== undefined &&\n    Number.isFinite(Number(lastOutput))\n) {\n\n    var difference =\n        correctedSetpoint - Number(lastOutput);\n\n    difference = Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, difference)\n    );\n\n    correctedSetpoint =\n        Number(lastOutput) + difference;\n}\n\ncorrectedSetpoint = Math.round(correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_zero_pi_integral\", integral);\nflow.set(\"solis_zero_pi_time\", now);\nflow.set(\"solis_zero_pi_last_output\", correctedSetpoint);\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text:\n        \"PV-regeling\" +\n        \" | PV \" + Math.round(pvW) + \" W\" +\n        \" | huis \" + Math.round(houseW) + \" W\" +\n        \" | overschot \" + Math.round(pvSurplusW) + \" W\" +\n        \" | doel accu \" + Math.round(targetBatteryW) + \" W\" +\n        \" | accu \" + Math.round(actualBatteryW) + \" W\" +\n        \" | net \" + Math.round(gridW) + \" W\" +\n        \" | fout \" + Math.round(errorW) + \" W\" +\n        \" | ESS \" + correctedSetpoint + \" W\"\n});\n\n// --------------------------------------------------\n// UITGANG\n// Iedere geldige PI-trigger stuurt opnieuw een bericht.\n// --------------------------------------------------\n\nreturn {\n    topic: \"AC Power Setpoint\",\n    payload: correctedSetpoint\n};\n",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -1915,10 +1915,10 @@
         "finalize": "",
         "libs": [],
         "x": 1300,
-        "y": 1300,
+        "y": 1360,
         "wires": [
             [
-                "3dcc9e18a4a3bf3b"
+                "2f02b6855b77c3e0"
             ]
         ]
     },
@@ -1929,28 +1929,8 @@
         "name": "below the Modbus control part",
         "info": "**below the Modbus control part**",
         "x": 820,
-        "y": 1200,
+        "y": 1220,
         "wires": []
-    },
-    {
-        "id": "3dcc9e18a4a3bf3b",
-        "type": "rbe",
-        "z": "81cae8e00b2c752c",
-        "name": "",
-        "func": "deadbandEq",
-        "gap": "50",
-        "start": "",
-        "inout": "in",
-        "septopics": false,
-        "property": "payload",
-        "topi": "topic",
-        "x": 1500,
-        "y": 1300,
-        "wires": [
-            [
-                "2f02b6855b77c3e0"
-            ]
-        ]
     },
     {
         "id": "2f02b6855b77c3e0",
@@ -1969,11 +1949,90 @@
         "drop": true,
         "allowrate": false,
         "outputs": 1,
-        "x": 1540,
-        "y": 1340,
+        "x": 1560,
+        "y": 1360,
         "wires": [
             [
                 "7b4fc5694e9de9d7"
+            ]
+        ]
+    },
+    {
+        "id": "7a459523a7cee7eb",
+        "type": "victron-virtual-switch",
+        "z": "81cae8e00b2c752c",
+        "name": "Modbus ESS Control",
+        "client": "victron-client-id",
+        "outputs": 2,
+        "switch_1_type": "1",
+        "switch_1_initial": 0,
+        "switch_1_label": "",
+        "switch_1_customname": "ESS Control",
+        "switch_1_group": "Modbus",
+        "switch_1_include_measurement": false,
+        "switch_1_rgb_color_wheel": false,
+        "switch_1_cct_wheel": false,
+        "switch_1_rgb_white_dimmer": false,
+        "switch_1_show_ui_input": 1,
+        "switch_1_passthrough_mode": "auto_only",
+        "x": 1360,
+        "y": 1220,
+        "wires": [
+            [],
+            [
+                "317da7a9f3745639"
+            ]
+        ]
+    },
+    {
+        "id": "317da7a9f3745639",
+        "type": "change",
+        "z": "81cae8e00b2c752c",
+        "name": "Tag control_enable",
+        "rules": [
+            {
+                "t": "set",
+                "p": "topic",
+                "pt": "msg",
+                "to": "control_enable",
+                "tot": "str"
+            }
+        ],
+        "action": "",
+        "property": "",
+        "from": "",
+        "to": "",
+        "reg": false,
+        "x": 590,
+        "y": 1280,
+        "wires": [
+            [
+                "28d670c19cf2e314"
+            ]
+        ]
+    },
+    {
+        "id": "db949da577644602",
+        "type": "inject",
+        "z": "81cae8e00b2c752c",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "0",
+        "payloadType": "num",
+        "x": 1110,
+        "y": 1220,
+        "wires": [
+            [
+                "7a459523a7cee7eb"
             ]
         ]
     },
@@ -2043,7 +2102,7 @@
         }
     },
     {
-        "id": "4376c15fcd5a1433",
+        "id": "d03f6210efe92a61",
         "type": "global-config",
         "env": [],
         "modules": {
