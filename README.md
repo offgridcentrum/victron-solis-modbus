@@ -742,6 +742,12 @@ Registers 44100–44115 are virtual registers stored by the Node-RED flow. Modbu
 
 The 2-bit fields in register 44108 are decoded and exposed in the Node-RED status. The flow forces the grid-charging field to `1` outside active Tibber mode; in active Tibber mode it follows the value encoded in register 44108. The precise vendor enum meanings for all 2-bit field values are not defined by this project.
 
+### Remote Dispatch control-register polling and Update alarm
+
+Since the Remote Dispatch control-register area was added to the polling/readout, the **Update alarm has no longer been observed** on the connected Solis system. This is a field observation from the current installation: it suggests that reading the control registers may help the Solis system recognize the Remote Dispatch interface as present and up to date.
+
+The exact reason for the alarm disappearing has not been independently established, so this should not be treated as a confirmed Solis requirement or a guaranteed alarm fix. Keep the control-register readout enabled and monitor the inverter after deployment, including after a restart. If the alarm returns, check that the Remote Dispatch registers are being polled successfully and that the Modbus client is receiving valid responses.
+
 ### Battery configuration
 
 | Register | Description | Representation |
