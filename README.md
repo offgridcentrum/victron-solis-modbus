@@ -22,6 +22,8 @@ This project converts live Victron system measurements into a selected set of So
 - Logs Modbus write requests, including client, function code, address, values and whether a virtual write was applied.
 - Protects live telemetry and identity registers from being overwritten by Modbus writes.
 - Emulates Remote Dispatch registers 44100–44199 in virtual storage only.
+- Includes a separate Node-RED control layer that interprets Remote Dispatch settings and can write ESS mode, AC power setpoint and minimum discharge SOC to Victron.
+- Includes a PV-surplus charging controller for the `disableChargeRequest` function.
 - Uses cached measurements with a 30-second stale-data timeout.
 
 ## Architecture
@@ -518,6 +520,147 @@ The inverter type can be changed through the dashboard.
 
 The selected value is reported through Modbus register `35000`.
 
+## Victron ESS control and energy management
+
+The flow contains two control functions in addition to the virtual Modbus server. This distinction is important:
+
+- **Modbus writes** are stored in the proxy's virtual register/coil context. The Modbus server itself never forwards a write command to Victron.
+- **The Node-RED control layer** reads the virtual Remote Dispatch registers and, when its central enable is active, deliberately sends selected ESS settings to Victron through the Victron output nodes.
+
+The control layer is therefore not read-only. Enabling it can change the Victron ESS operating mode and AC power setpoint. Keep the central control disabled until the input data, output nodes and desired operating mode have been checked.
+
+### Central control enable and operating modes
+
+The main function is **Solis Remote Dispatch – Victron ESS PI-regelaar**. Its central enable is stored as `solis_victron_control_enabled` and defaults to `false`. The inject nodes `control_enable (ON)` and `control_enable (OFF)` set this value.
+
+The active control source is selected from the virtual Remote Dispatch registers:
+
+| Register | Meaning in this flow |
+|---|---|
+| 44100 | Remote Dispatch enable; value `1` enables dispatch |
+| 44105 | Control mode; value `2` selects the Tibber control path |
+| 44106–44107 | Signed 32-bit Tibber power target, in steps of 10 W |
+| 44108 | Bit field for PV, DO, grid-charge and backup settings |
+| 44109 | Minimum discharge SOC, percent |
+| 44101 | Dispatch timer in minutes |
+
+The Tibber PI controller is active only when all three conditions are true:
+
+1. Central Victron control is enabled.
+2. Register `44100` equals `1`.
+3. Register `44105` equals `2`.
+
+If dispatch is not enabled in that combination, the main function uses the manual setpoint path; it does not apply the Tibber PI correction.
+
+### OFF mode
+
+When central control is disabled, the function:
+
+- Sets Victron DESS mode to `0`.
+- Sends the stored manual grid setpoint directly to the AC Power Setpoint output, without PI correction.
+- Resets the Tibber PI controller state.
+- Sends `DisableCharge = 0`.
+
+The manual setpoint is supplied with the `setGridpoint` message. If no value has been stored yet, the function initializes it to **200 W**. The allowed input range is -25,000 to +25,000 W.
+
+### Manual mode
+
+When central control is enabled but the Remote Dispatch/Tibber conditions are not met, the function remains in manual Victron control:
+
+- DESS mode is set to `0`.
+- The stored manual grid setpoint is passed through one-to-one.
+- The Tibber PI correction is not applied.
+- The PI integral is reset.
+
+**Implementation note:** in the current JSON, the manual branch forwards the stored `solis_disable_charge_request` value to the `DisableCharge` output. Unlike OFF mode, it does not force that value to zero. If manual mode must always keep charging enabled, keep `disableChargeRequest` at `0` or change that branch of the function accordingly.
+
+### Tibber Remote Dispatch PI controller
+
+In Tibber mode, registers `44106` and `44107` are combined into a signed 32-bit number. The decoded value is multiplied by 10 to obtain the target power in watts. The target is limited to ±25,000 W.
+
+The controller compares that target with the measured Victron battery power:
+
+- Positive battery power means charging.
+- Negative battery power means discharging.
+- The error is target battery power minus measured battery power.
+- A deadband suppresses small errors.
+- The proportional and integral terms correct the AC power setpoint.
+- The integral is reset when the target or control source changes.
+- Anti-windup prevents the integral term from continuing to grow when the correction is saturated.
+
+Current constants in the supplied JSON:
+
+| Parameter | Value |
+|---|---:|
+| Proportional gain (KP) | 1.00 |
+| Integral gain (KI) | 0.04 |
+| Deadband | 75 W |
+| Maximum integral | ±7,000 |
+| Maximum PI correction | ±12,000 W |
+| Maximum AC power setpoint | ±25,000 W |
+| Maximum setpoint change per update | 3,000 W |
+| Battery feedback freshness limit | 30 seconds |
+
+If battery feedback is missing or older than 30 seconds, the function does not calculate a PI correction for that cycle and uses the decoded target, still subject to the absolute setpoint limit. The function reports the feedback state and correction in its Node-RED status text.
+
+The main function has four outputs:
+
+1. Victron DESS mode.
+2. Victron AC power setpoint.
+3. Victron minimum discharge SOC (only when a valid 0–100 value is supplied in Tibber mode).
+4. Victron DisableCharge request.
+
+### Remote Dispatch register 44108
+
+The function **Solis 44108 – Remote Dispatch functie-decoder** splits register `44108` into four two-bit fields:
+
+| Bits | Field | Meaning |
+|---|---|---|
+| 0–1 | PV | PV setting |
+| 2–3 | DO | DO/output setting |
+| 4–5 | Grid | Grid charging setting |
+| 6–7 | Backup | Backup setting |
+
+When the flow is not in active Tibber mode, the decoder forces the grid-charge field to `1` (charging from grid permitted). In Tibber mode it follows the value encoded in register 44108. The decoded values are shown in the Node-RED node status.
+
+### Separate PV-surplus charging control
+
+The flow also contains a function named **Charge Control**. It is driven by the `disable charge` and `setpoint` messages:
+
+- A normal `setpoint` is remembered as the last grid setpoint and passed through while this control is inactive.
+- When `disable charge` changes from `0` to `1`, the function starts PV-surplus control and initially sends a zero AC power setpoint.
+- When it changes from `1` to `0`, the PI state is reset and the last normal grid setpoint is restored.
+- While active, the function calculates available PV surplus as `max(0, PV power − home load)`. The home load is supplied first; the remaining surplus becomes the battery charging target, capped at 15,000 W.
+- A second PI controller adjusts the ESS AC power setpoint so measured battery charging follows that PV-surplus target.
+
+Current constants for this separate PV controller:
+
+| Parameter | Value |
+|---|---:|
+| KP | 1.00 |
+| KI | 0.015 |
+| Deadband | 50 W |
+| Maximum integral | ±10,000 |
+| Maximum correction | ±15,000 W |
+| Maximum battery charging target | 15,000 W |
+| Maximum setpoint | ±15,000 W |
+| Maximum setpoint change per update | 1,500 W |
+| Required telemetry freshness | 30 seconds |
+
+PV power, home load, battery power and grid power must all be valid and no older than 30 seconds. If one or more measurements are missing or stale, the function does not issue a new control setpoint for that cycle and shows which input is invalid in its node status.
+
+### Control safety and commissioning
+
+Before enabling control on a live installation:
+
+1. Confirm that the Victron input nodes report the correct grid, PV, home-load and battery measurements.
+2. Check the sign conventions and confirm that positive battery power means charging in the control inputs.
+3. Verify that the DESS mode, AC power setpoint, minimum discharge SOC and DisableCharge outputs are connected to the intended Victron settings.
+4. Start with central control disabled and verify the manual setpoint path.
+5. Enable control only after the values and behavior have been checked.
+
+The PI limits and data-age checks are software safeguards, not a substitute for Victron/BMS protections or supervised commissioning. Avoid wiring an ESS setting read node back into a write path without filtering or change detection; this can create rapid repeated writes and feedback-loop warnings.
+
 ## Modbus function codes
 
 The proxy implements the following Modbus TCP function codes:
@@ -637,7 +780,7 @@ This project provides a virtual Modbus interface. It does not turn the Victron s
 
 The simulated firmware identification values are an emulation profile and are not verified firmware versions from a physical inverter.
 
-The proxy is intended for monitoring and data integration. It must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
+The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
 ## License
 
