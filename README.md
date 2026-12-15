@@ -687,45 +687,71 @@ FC3 and FC4 expose the same telemetry register values. This allows clients that 
 
 ## Modbus register map
 
-The proxy implements a selection of Solis-compatible registers.
+The proxy implements the following selected Solis-compatible holding registers. Register addresses below are the logical register numbers used by the flow.
 
-| Register | Description |
-|---|---|
-| 33000 | Product model code |
-| 33001 | DSP firmware major version |
-| 33002 | HMI firmware major version |
-| 33003 | Protocol version |
-| 33004–33019 | Synthetic serial number |
-| 33021 | DSP firmware subversion |
-| 33029–33030 | Lifetime PV energy |
-| 33035 | Daily energy (currently unavailable; returns zero) |
-| 33057–33058 | PV power |
-| 33067 | Rated apparent power (unavailable; returns 0) |
-| 33069 | HMI firmware subversion |
-| 33121 | Operating status |
-| 33135 | Battery charge/discharge direction |
-| 33139 | Battery state of charge (SOC) |
-| 33140 | Battery state of health (SOH) |
-| 33141 | Battery voltage |
-| 33146–33147 | Home load |
-| 33149–33150 | Battery power |
-| 33263–33264 | Grid power |
-| 34502 | Remote Dispatch capability signature (`0xAA55`, emulated) |
-| 34503 | Remote Dispatch protocol version (`1`, emulated) |
-| 34504 | Remote Dispatch status (default `0`, emulated) |
-| 35000 | Inverter phase type |
-| 44100–44104 | Virtual Remote Dispatch settings |
-| 44105–44115 | Virtual Remote Dispatch real-time control area; some meanings provisional |
-| 44116–44199 | TOU schedule placeholders (zero; no schedule implemented) |
-| 43010 | Maximum SOC |
-| 43011 | Minimum SOC |
-| 43019 | Battery capacity (Ah) |
+### Inverter identity and telemetry
 
-The register map is a selection of registers required by the current application. It is not a complete implementation of the Solis Modbus register specification.
+| Register | Description | Representation |
+|---|---|---|
+| 33000 | Product model code | Emulated identity value |
+| 33001 | DSP firmware major version | Emulated |
+| 33002 | HMI firmware major version | Emulated |
+| 33003 | Protocol version | Emulated |
+| 33004–33019 | Synthetic serial number | ASCII bytes; `S2WLSTFAKE001`, not a physical inverter serial |
+| 33021 | DSP firmware subversion | Emulated |
+| 33029–33030 | Lifetime PV energy | Unsigned 32-bit value, high word first |
+| 33035 | Daily PV energy | Not available; returns 0 |
+| 33057–33058 | Total PV input power | Unsigned 32-bit watts, high word first |
+| 33067 | Rated apparent power | Not available; returns 0 |
+| 33069 | HMI firmware subversion | Emulated |
+| 33121 | Battery operating status | Flow-provided status |
+| 33135 | Battery charge/discharge direction | `0` = charging; `1` = discharging |
+| 33139 | Battery state of charge (SOC) | Percent |
+| 33140 | Battery state of health (SOH) | Percent; default 100 |
+| 33141 | Battery voltage | 0.01 V per count |
+| 33146–33147 | Home load | Unsigned 32-bit watts, high word first |
+| 33149–33150 | Battery power | Signed 32-bit watts, high word first; positive = charging, negative = discharging |
+| 33263–33264 | Grid power | Signed 32-bit watts, high word first; Solis sign convention (positive export, negative import) |
+| 35000 | Inverter phase type | `2030` = single-phase LV; `2050` = three-phase LV |
 
-Unsupported registers return zero.
+### Remote Dispatch identification
 
-The serial number is synthetic and is not the serial number of a physical Solis inverter.
+| Register | Description | Representation |
+|---|---|---|
+| 34502 | Remote Dispatch capability signature | `0xAA55` (emulated) |
+| 34503 | Remote Dispatch protocol version | `1` (emulated) |
+| 34504 | Remote Dispatch status | `0` = inactive; `2` when register 44100 is enabled |
+
+### Remote Dispatch settings and real-time control
+
+Registers 44100–44115 are virtual registers stored by the Node-RED flow. Modbus writes update this virtual register area; the separate Node-RED control functions may then interpret selected values and issue Victron ESS commands when central control is enabled.
+
+| Register | Description in this flow | Default / interpretation |
+|---|---|---|
+| 44100 | Remote Dispatch master enable | `0` = off; `1` = enabled |
+| 44101 | Dispatch failsafe timer | Initialized to 5 minutes; read value is the live remaining countdown |
+| 44102 | System limit switches | Default `0` (off) |
+| 44103 | Import limit | Default `0` (off) |
+| 44104 | Export limit | Default `0` (off) |
+| 44105 | Real-time control mode | Default `1` (battery standby); this flow selects the Tibber control path when the value is `2` |
+| 44106–44107 | Tibber power target | Signed 32-bit value, high word first; value is in 10 W steps and is multiplied by 10 to obtain watts |
+| 44108 | Function bit field | Four 2-bit fields: bits 0–1 PV, 2–3 DO, 4–5 grid charging, 6–7 backup |
+| 44109 | Minimum discharge SOC | Percent; used as the Victron minimum discharge SOC in Tibber mode when the value is between 0 and 100 |
+| 44110–44115 | Reserved / additional real-time control area | Initialized to 0; exact meanings not implemented in this flow |
+| 44116–44199 | TOU schedule area | Placeholder registers initialized to 0; no TOU schedule is implemented |
+
+The 2-bit fields in register 44108 are decoded and exposed in the Node-RED status. The flow forces the grid-charging field to `1` outside active Tibber mode; in active Tibber mode it follows the value encoded in register 44108. The precise vendor enum meanings for all 2-bit field values are not defined by this project.
+
+### Battery configuration
+
+| Register | Description | Representation |
+|---|---|---|
+| 43010 | Maximum SOC | Percent |
+| 43011 | Minimum SOC | Percent |
+| 43019 | Battery rated capacity | Ah |
+
+The register map is a selection of registers required by the current application. It is not a complete implementation of the Solis Modbus register specification. Some identification values are emulated, some values depend on the connected Victron equipment, and unsupported registers return zero.
+
 
 ## Power conventions
 
