@@ -2,7 +2,7 @@
 
 A Node-RED based virtual Solis S6-EH1P / S6-EH3P Modbus TCP interface using live data from a Victron GX device running Venus OS.
 
-This project converts live Victron system measurements into a selected set of Solis-compatible Modbus registers. It also emulates the Solis Remote Dispatch register area in virtual storage. Supported Modbus writes are handled locally by the proxy; **no write is forwarded to Victron, ESS settings, a battery, an inverter or other connected equipment.** This is a virtual interface, not a physical Solis inverter.
+This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. In addition to the Modbus proxy, the Node-RED flow includes an active ESS control layer. It interprets Remote Dispatch commands and can control the Victron ESS system, including battery charging and discharging, through the Victron GX interface. The control layer supports manual grid power setpoints, Tibber Remote Dispatch with PI regulation, and PV-surplus charging control. Modbus writes are handled locally by the proxy. The separate Node-RED control functions use the stored virtual register values to determine and issue the corresponding Victron ESS commands when central control is enabled. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
 
 ## Features
 
