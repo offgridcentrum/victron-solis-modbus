@@ -1946,6 +1946,16 @@
         ]
     },
     {
+        "id": "8d5da8f2473ef6b2",
+        "type": "comment",
+        "z": "65538354f2eca675",
+        "name": "readme about Disable Charge",
+        "info": "### DisableCharge – Preventing Battery Charging from the Grid\n\nWhen `DisableCharge = 1`, battery charging is limited to the available excess solar power (PV surplus). The battery can still charge from solar energy, but not from the electricity grid.\n\n**Example:**\n\n- Solar production: 2000 W.\n- Household consumption: 800 W.\n- Tibber requests: 3000 W battery charging.\n- DisableCharge: 1.\n\nThe available PV surplus is:\n\n`2000 W - 800 W = 1200 W`\n\nThe controller therefore limits battery charging to a maximum of **1200 W**. The remaining 1800 W requested by Tibber will not be supplied by the electricity grid.\n\n**Important:**\n- `DisableCharge = 1`: Battery charging is limited to the available PV surplus.\n- Charging from solar energy remains allowed.\n- Battery discharging remains fully allowed, even when DisableCharge is active.\n- `DisableCharge = 0`: Normal Tibber control applies, including charging from the electricity grid.\n\nIn short, DisableCharge does not block battery discharging. It only prevents the battery from charging using electricity from the grid.\n\nIf there is no PV surplus and DisableCharge is active, household consumption will be supplied by the grid.",
+        "x": 1260,
+        "y": 260,
+        "wires": []
+    },
+    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2035,7 +2045,7 @@
         }
     },
     {
-        "id": "182e7d56f82d248f",
+        "id": "a85f45384a4af1a0",
         "type": "global-config",
         "env": [],
         "modules": {
