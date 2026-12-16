@@ -2,9 +2,9 @@
     {
         "id": "65538354f2eca675",
         "type": "tab",
-        "label": "Victron → Solis proxy (minimaal)",
+        "label": "Victron → Solis proxy",
         "disabled": false,
-        "info": "Read-only virtuele Solis S6-EH3P Modbus TCP server (poort 1502). Dagenergie niet beschikbaar."
+        "info": "virtuele Solis S6-EH3P Modbus TCP server (poort 1502)."
     },
     {
         "id": "59845645bf35a5d3",
