@@ -964,34 +964,9 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1400,
-        "y": 680,
+        "x": 1720,
+        "y": 480,
         "wires": []
-    },
-    {
-        "id": "574621c35465cc5d",
-        "type": "inject",
-        "z": "5d7f6403b551d594",
-        "name": "2030 for 1f , 2050 for 3f (Edit this node for correct setting after reboot)",
-        "props": [
-            {
-                "p": "payload"
-            }
-        ],
-        "repeat": "",
-        "crontab": "",
-        "once": true,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "2050",
-        "payloadType": "num",
-        "x": 810,
-        "y": 680,
-        "wires": [
-            [
-                "8dcaaa9c1c367c93"
-            ]
-        ]
     },
     {
         "id": "89c871e54d2406f5",
@@ -1835,8 +1810,8 @@
         "z": "5d7f6403b551d594",
         "name": "below the measurepoints and Cache",
         "info": "**below the Modbus control part**",
-        "x": 760,
-        "y": 760,
+        "x": 460,
+        "y": 740,
         "wires": []
     },
     {
@@ -2309,7 +2284,7 @@
         "repeat": "",
         "crontab": "",
         "once": true,
-        "onceDelay": "25",
+        "onceDelay": "5",
         "topic": "",
         "payload": "",
         "payloadType": "date",
@@ -2387,6 +2362,181 @@
         ]
     },
     {
+        "id": "dcd8f419adab3970",
+        "type": "victron-virtual-switch",
+        "z": "5d7f6403b551d594",
+        "name": "1 or 3 Phase system",
+        "client": "victron-client-id",
+        "outputs": 2,
+        "switch_1_type": 6,
+        "switch_1_initial": 0,
+        "switch_1_label": "[\"1 Phase\",\"3 Phase\"]",
+        "switch_1_customname": "Solis 1 or 3 Phase system",
+        "switch_1_group": "Modbus",
+        "switch_1_include_measurement": false,
+        "switch_1_rgb_color_wheel": false,
+        "switch_1_cct_wheel": false,
+        "switch_1_rgb_white_dimmer": false,
+        "switch_1_show_ui_input": 1,
+        "switch_1_passthrough_mode": "auto_only",
+        "x": 1600,
+        "y": 560,
+        "wires": [
+            [],
+            [
+                "1750a2e353f257d8",
+                "559db82ab0decda5"
+            ]
+        ]
+    },
+    {
+        "id": "1750a2e353f257d8",
+        "type": "range",
+        "z": "5d7f6403b551d594",
+        "minin": "0",
+        "maxin": "1",
+        "minout": "2030",
+        "maxout": "2050",
+        "action": "drop",
+        "round": false,
+        "property": "payload",
+        "name": "",
+        "x": 1850,
+        "y": 560,
+        "wires": [
+            [
+                "8dcaaa9c1c367c93"
+            ]
+        ]
+    },
+    {
+        "id": "512d544298217430",
+        "type": "exec",
+        "z": "5d7f6403b551d594",
+        "command": "/bin/sh -c 'printf \"%s\" \"$1\" > /data/home/nodered/.node-red/system_type.txt' -- ",
+        "addpay": "payload",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "Store last status",
+        "x": 1980,
+        "y": 620,
+        "wires": [
+            [],
+            [],
+            []
+        ]
+    },
+    {
+        "id": "559db82ab0decda5",
+        "type": "rbe",
+        "z": "5d7f6403b551d594",
+        "name": "",
+        "func": "rbe",
+        "gap": "",
+        "start": "",
+        "inout": "out",
+        "septopics": true,
+        "property": "payload",
+        "topi": "topic",
+        "x": 1810,
+        "y": 620,
+        "wires": [
+            [
+                "512d544298217430"
+            ]
+        ]
+    },
+    {
+        "id": "9754f8914686f1b3",
+        "type": "exec",
+        "z": "5d7f6403b551d594",
+        "command": "cat /data/home/nodered/.node-red/system_type.txt",
+        "addpay": "",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "Get last status",
+        "x": 1180,
+        "y": 680,
+        "wires": [
+            [
+                "faa3899bc96ea30d"
+            ],
+            [],
+            []
+        ]
+    },
+    {
+        "id": "faa3899bc96ea30d",
+        "type": "function",
+        "z": "5d7f6403b551d594",
+        "name": "decode last status from file",
+        "func": "var system_type = Number(String(msg.payload).trim());\n\nif (\n    msg.payload === null ||\n    msg.payload === undefined ||\n    String(msg.payload).trim() === \"\" ||\n    !Number.isFinite(system_type) ||\n    system_type < 0 ||\n    system_type > 1\n) {\n    node.warn(\"Ongeldig system type: \" + msg.payload);\n    return null;\n}\n\n// Status\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: \"System Type \" + system_type.toLocaleString(\"nl-NL\")\n});\n\n// Doorsturen naar cachefunctie\nreturn {\n    topic: \"system_type\",\n    payload: system_type\n};",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1440,
+        "y": 680,
+        "wires": [
+            [
+                "d3c5c90112fb7497"
+            ]
+        ]
+    },
+    {
+        "id": "d3c5c90112fb7497",
+        "type": "rbe",
+        "z": "5d7f6403b551d594",
+        "name": "",
+        "func": "rbe",
+        "gap": "",
+        "start": "",
+        "inout": "out",
+        "septopics": true,
+        "property": "payload",
+        "topi": "topic",
+        "x": 1650,
+        "y": 660,
+        "wires": [
+            [
+                "dcd8f419adab3970"
+            ]
+        ]
+    },
+    {
+        "id": "b0f3fdafa2d5996e",
+        "type": "inject",
+        "z": "5d7f6403b551d594",
+        "name": "get last status",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "5",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 960,
+        "y": 680,
+        "wires": [
+            [
+                "9754f8914686f1b3"
+            ]
+        ]
+    },
+    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2452,7 +2602,7 @@
         }
     },
     {
-        "id": "a4a6e4b70ee640a0",
+        "id": "2b160818fb527a18",
         "type": "global-config",
         "env": [],
         "modules": {
