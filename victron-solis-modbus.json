@@ -2292,7 +2292,7 @@
         "y": 2080,
         "wires": [
             [
-                "7e0aa14c69900d31"
+                "d2d86034eb238cf6"
             ]
         ]
     },
@@ -2318,6 +2318,26 @@
         "wires": [
             [
                 "b782c3eec897bbb0"
+            ]
+        ]
+    },
+    {
+        "id": "d2d86034eb238cf6",
+        "type": "range",
+        "z": "ae1f154c112d6312",
+        "minin": "3000",
+        "maxin": "60000",
+        "minout": "3000",
+        "maxout": "60000",
+        "action": "clamp",
+        "round": false,
+        "property": "payload",
+        "name": "",
+        "x": 170,
+        "y": 2000,
+        "wires": [
+            [
+                "7e0aa14c69900d31"
             ]
         ]
     },
@@ -2387,7 +2407,7 @@
         }
     },
     {
-        "id": "91f5f2447f780122",
+        "id": "72066326c8f9bc0a",
         "type": "global-config",
         "env": [],
         "modules": {
