@@ -2168,14 +2168,14 @@
         "z": "ae1f154c112d6312",
         "name": "Modbus Charge/Discharge power",
         "outputs": 3,
-        "switch_1_type": "8",
+        "switch_1_type": 8,
         "switch_1_min": "3000",
         "switch_1_max": "60000",
         "switch_1_initial": 0,
         "switch_1_label": "",
         "switch_1_unit": "Watt",
         "switch_1_step": 500,
-        "switch_1_customname": "Modbus Charge/Discharge power",
+        "switch_1_customname": "Modbus MAX Charge/Discharge power",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -2387,7 +2387,7 @@
         }
     },
     {
-        "id": "9a1c87cbe2d04a48",
+        "id": "91f5f2447f780122",
         "type": "global-config",
         "env": [],
         "modules": {
