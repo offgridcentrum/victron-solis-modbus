@@ -2190,7 +2190,7 @@
             [],
             [
                 "9bd927abfa273448",
-                "c9bb57251c032d29"
+                "64bf214c16f9d911"
             ]
         ]
     },
@@ -2342,31 +2342,6 @@
         ]
     },
     {
-        "id": "c9bb57251c032d29",
-        "type": "delay",
-        "z": "5d7f6403b551d594",
-        "name": "",
-        "pauseType": "delay",
-        "timeout": "60",
-        "timeoutUnits": "seconds",
-        "rate": "1",
-        "nbRateUnits": "1",
-        "rateUnits": "second",
-        "randomFirst": "1",
-        "randomLast": "5",
-        "randomUnits": "seconds",
-        "drop": false,
-        "allowrate": false,
-        "outputs": 1,
-        "x": 460,
-        "y": 1980,
-        "wires": [
-            [
-                "b817a87a2854c011"
-            ]
-        ]
-    },
-    {
         "id": "524b46732624c3e3",
         "type": "delay",
         "z": "5d7f6403b551d594",
@@ -2388,6 +2363,26 @@
         "wires": [
             [
                 "1144a8c04563f97c"
+            ]
+        ]
+    },
+    {
+        "id": "64bf214c16f9d911",
+        "type": "range",
+        "z": "5d7f6403b551d594",
+        "minin": "3000",
+        "maxin": "60000",
+        "minout": "3000",
+        "maxout": "60000",
+        "action": "clamp",
+        "round": false,
+        "property": "payload",
+        "name": "",
+        "x": 490,
+        "y": 1980,
+        "wires": [
+            [
+                "b817a87a2854c011"
             ]
         ]
     },
@@ -2457,7 +2452,7 @@
         }
     },
     {
-        "id": "82219b0b7e835694",
+        "id": "a4a6e4b70ee640a0",
         "type": "global-config",
         "env": [],
         "modules": {
