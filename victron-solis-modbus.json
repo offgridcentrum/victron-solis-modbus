@@ -2370,8 +2370,8 @@
         "outputs": 2,
         "switch_1_type": 6,
         "switch_1_initial": 0,
-        "switch_1_label": "[\"1 Phase\",\"3 Phase\"]",
-        "switch_1_customname": "Solis 1 or 3 Phase system",
+        "switch_1_label": "[\"3 Phase\",\"1 Phase\"]",
+        "switch_1_customname": "1 Phase or 3 Phase system",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -2393,8 +2393,8 @@
         "id": "1750a2e353f257d8",
         "type": "range",
         "z": "5d7f6403b551d594",
-        "minin": "0",
-        "maxin": "1",
+        "minin": "1",
+        "maxin": "0",
         "minout": "2030",
         "maxout": "2050",
         "action": "drop",
@@ -2602,7 +2602,7 @@
         }
     },
     {
-        "id": "2b160818fb527a18",
+        "id": "8ec05faabeea18dc",
         "type": "global-config",
         "env": [],
         "modules": {
