@@ -1,15 +1,15 @@
 [
     {
-        "id": "5d7f6403b551d594",
+        "id": "dc02d1e68f3b2829",
         "type": "tab",
         "label": "Victron → Solis proxy",
         "disabled": false,
         "info": "virtuele Solis S6-EH3P Modbus TCP server (poort 1502)."
     },
     {
-        "id": "80cea6b36fec09c1",
+        "id": "4b08bbaa6dfc6e87",
         "type": "tcp in",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Solis Modbus TCP :1502",
         "server": "server",
         "host": "",
@@ -23,14 +23,14 @@
         "y": 540,
         "wires": [
             [
-                "8a7ed381f682fd23"
+                "db8c8e27321eb7dc"
             ]
         ]
     },
     {
-        "id": "8a7ed381f682fd23",
+        "id": "db8c8e27321eb7dc",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Solis Modbus server (FC4/FC3)",
         "func": "\n // Victron -> virtual Solis S6-EH1P / S6-EH3P\n// Virtual-write Modbus TCP server.\n// 2030 = Single-phase LV hybrid (48V)\n// 2050 = Three-phase LV hybrid (48V)\n// Writes are acknowledged and logged; none are forwarded to Victron.\n\n// Maximum number of unique Modbus request ranges to log.\nconst MAX_LOG_RANGES = 200;\n\n// Maximum number of write attempts retained.\nconst MAX_WRITE_LOG = 100;\n\n// Remote Dispatch timer.\n// Register 44101 is interpreted as minutes.\nconst DISPATCH_TIMER_REGISTER = 44101;\nconst DISPATCH_ENABLE_REGISTER = 44100;\nconst DISPATCH_TIMER_CONTEXT_KEY = \"solis_dispatch_timer_expires_at\";\nconst DISPATCH_MINUTE_MS = 60000;\n\n// ============================================================\n// BOUNDED TCP CLIENT BUFFER MANAGEMENT\n// ============================================================\n\nconst MAX_CLIENTS = 64;\nconst CLIENT_TIMEOUT_MS = 60000;\nconst MAX_INPUT_BYTES = 16384;\nconst MAX_RX_BUFFER = 260;\n\nconst now = Date.now();\n\nconst b = Buffer.isBuffer(msg.payload)\n    ? msg.payload\n    : Buffer.from(msg.payload || []);\n\nconst s = msg._session || {};\nconst peer =\n    (s.remoteAddress || s.address || \"peer\") +\n    \":\" +\n    (s.remotePort || s.port || \"unknown\");\n\n// All client buffers are stored in one context object.\nlet clients = context.get(\"solis_tcp_clients\");\n\nif (!clients || typeof clients !== \"object\" || Array.isArray(clients)) {\n    clients = {};\n}\n\n// Remove inactive or invalid client entries.\nfor (const key of Object.keys(clients)) {\n    const client = clients[key];\n\n    if (\n        !client ||\n        !Number.isFinite(client.lastSeen) ||\n        (now - client.lastSeen) > CLIENT_TIMEOUT_MS\n    ) {\n        delete clients[key];\n    }\n}\n\n// Reject oversized incoming chunks.\nif (b.length > MAX_INPUT_BYTES) {\n    context.set(\"solis_tcp_clients\", clients);\n    node.warn(\"Oversized Modbus TCP input rejected from \" + peer);\n    return null;\n}\n\n// Limit the number of simultaneous clients.\nif (!clients[peer] && Object.keys(clients).length >= MAX_CLIENTS) {\n    context.set(\"solis_tcp_clients\", clients);\n    node.warn(\"Modbus TCP client limit reached; rejected \" + peer);\n    return null;\n}\n\nlet rx = clients[peer] && Buffer.isBuffer(clients[peer].buffer)\n    ? clients[peer].buffer\n    : Buffer.alloc(0);\n\n// Protect against oversized accumulated buffers.\nif (rx.length + b.length > MAX_INPUT_BYTES) {\n    delete clients[peer];\n    context.set(\"solis_tcp_clients\", clients);\n    node.warn(\"Modbus TCP receive buffer limit exceeded; reset \" + peer);\n    return null;\n}\n\nrx = Buffer.concat([rx, b]);\n\n// ============================================================\n// LIVE DATA HELPERS\n// ============================================================\n\nfunction fresh(key, fallback) {\n    const value = Number(flow.get(\"solis_\" + key));\n    const stamp = Number(flow.get(\"solis_ts_\" + key) || 0);\n\n    if (\n        !Number.isFinite(value) ||\n        !stamp ||\n        (Date.now() - stamp) > 30000\n    ) {\n        return fallback;\n    }\n\n    return value;\n}\n\nfunction clampU16(v) {\n    return Math.max(\n        0,\n        Math.min(65535, Math.round(Number(v) || 0))\n    );\n}\n\nfunction u32Words(v) {\n    let n = Math.max(\n        0,\n        Math.min(0xFFFFFFFF, Math.round(Number(v) || 0))\n    );\n\n    return [\n        Math.floor(n / 65536) & 0xFFFF,\n        n & 0xFFFF\n    ];\n}\n\nfunction s32Words(v) {\n    let n = Math.max(\n        -2147483648,\n        Math.min(2147483647, Math.round(Number(v) || 0))\n    );\n\n    if (n < 0) {\n        n = 0x100000000 + n;\n    }\n\n    return [\n        Math.floor(n / 65536) & 0xFFFF,\n        n & 0xFFFF\n    ];\n}\n\n// Selected Solis inverter type.\n// Default: 2050 (three-phase LV).\nconst storedPhaseType = Number(flow.get(\"solis_phase_type\"));\n\nconst phaseType =\n    storedPhaseType === 2030 || storedPhaseType === 2050\n        ? storedPhaseType\n        : 2050;\n\n// Select virtual Solis model based on inverter type.\nconst inverterModel = phaseType === 2030\n    ? \"Solis S6-EH1P\"\n    : \"Solis S6-EH3P\";\n\n// Live measurements.\nconst pvW = Math.max(0, fresh(\"pvW\", 0));\n\n// Victron: positive import, negative export.\n// Solis: positive export, negative import.\nconst solisGridW = -fresh(\"gridTotal\", 0);\n\nconst totalEnergyKWh = Math.max(\n    0,\n    fresh(\"totalEnergyKWh\", 0)\n);\n\n// Rated apparent power, register 33067.\n// Already scaled by the cache function:\n// 15000 W -> 1500 register units.\nconst ratedPower = clampU16(\n    flow.get(\"solis_rated_power\") ?? 0\n);\n\n// Victron battery:\n// Positive = charging\n// Negative = discharging\n//\n// Solis battery register:\n// Positive = charging\n// Negative = discharging.\nconst batteryW = fresh(\"batteryW\", 0);\nconst batteryDischargeW = -batteryW;\n\nconst batterySoc = Math.max(\n    0,\n    Math.min(100, fresh(\"batterySoc\", 0))\n);\n\n// Battery voltage from Victron.\n// Solis register 33141 uses 0.01 V resolution.\nconst batteryV = Math.max(\n    0,\n    fresh(\"batteryV\", 0)\n);\n\nconst batteryVoltageRegister = clampU16(\n    batteryV * 100\n);\n\n// Battery rated capacity from Victron.\n// Solis register 43019 uses Ah.\nconst batteryCap = Math.max(\n    0,\n    fresh(\"batteryCap\", 0)\n);\n\nconst batteryCapacityRegister = clampU16(\n    batteryCap\n);\n\n// Battery State of Health (SOH).\nconst batterySOH = clampU16(\n    flow.get(\"solis_battery_soh\") ?? 100\n);\n\n// Battery SOC limits.\nconst maxSOC = clampU16(\n    flow.get(\"solis_max_soc\") ?? 100\n);\n\nconst minSOC = clampU16(\n    flow.get(\"solis_min_soc\") ?? 10\n);\n\n// Firmware identification.\nconst firmware = {\n    modelCode: clampU16(flow.get(\"solis_model_code\") ?? 0),\n    dspMajor: clampU16(flow.get(\"solis_dsp_major\") ?? 0),\n    hmiMajor: clampU16(flow.get(\"solis_hmi_major\") ?? 0),\n    protocolVersion: clampU16(flow.get(\"solis_protocol_version\") ?? 0),\n    dspSubversion: clampU16(flow.get(\"solis_dsp_subversion\") ?? 0),\n    hmiSubversion: clampU16(flow.get(\"solis_hmi_subversion\") ?? 0)\n};\n\n// Synthetic serial number.\n// 16 registers = 32 ASCII bytes.\n// This is deliberately not a real inverter serial.\nconst serialBytes = Buffer.alloc(32, 0);\nBuffer.from(\"S2WLSTFAKE001\", \"ascii\").copy(serialBytes, 0);\n\n// Home load: unsigned 32-bit value.\n// 33146 = high word\n// 33147 = low word.\nconst homeLoadW = Math.max(\n    0,\n    fresh(\"homeLoadW\", 0)\n);\n\nconst homeLoadWords = u32Words(homeLoadW);\nconst pvWords = u32Words(pvW);\nconst batteryWords = s32Words(batteryW);\nconst gridWords = s32Words(solisGridW);\nconst energyWords = u32Words(totalEnergyKWh);\n\n// Battery operating status.\nconst operatingStatus = clampU16(\n    (flow.get(\"solis_operating_status\") !== undefined &&\n     flow.get(\"solis_operating_status\") !== null)\n        ? flow.get(\"solis_operating_status\")\n        : 0\n);\n\n// ============================================================\n// VIRTUAL REGISTER STORAGE\n// ============================================================\n\nlet virtualRegisters = flow.get(\"solis_virtual_registers\");\n\nif (\n    !virtualRegisters ||\n    typeof virtualRegisters !== \"object\" ||\n    Array.isArray(virtualRegisters)\n) {\n    virtualRegisters = {};\n}\n\nlet virtualCoils = flow.get(\"solis_virtual_coils\");\n\nif (\n    !virtualCoils ||\n    typeof virtualCoils !== \"object\" ||\n    Array.isArray(virtualCoils)\n) {\n    virtualCoils = {};\n}\n\nfunction isProtectedRegister(address) {\n    return (\n        (address >= 33000 && address <= 33019) ||\n        address === 33021 ||\n        (address >= 33029 && address <= 33030) ||\n        address === 33035 ||\n        (address >= 33057 && address <= 33058) ||\n        address === 33067 ||\n        address === 33069 ||\n        address === 33121 ||\n        address === 33135 ||\n        (address >= 33136 && address <= 33141) ||\n        (address >= 33142 && address <= 33150) ||\n        address === 33245 ||\n        (address >= 33263 && address <= 33264) ||\n        address === 34351 ||\n        address === 34393 ||\n        address === 34502 ||\n        address === 34503 ||\n        address === 34504 ||\n        address === 35000 ||\n        address === 43019\n    );\n}\n\n// ============================================================\n// REMOTE DISPATCH TIMER\n// ============================================================\n\nfunction startDispatchTimer() {\n    const enabled = Number(\n        virtualRegisters[String(DISPATCH_ENABLE_REGISTER)] || 0\n    );\n\n    const minutes = Number(\n        virtualRegisters[String(DISPATCH_TIMER_REGISTER)] || 0\n    );\n\n    if (\n        enabled !== 1 ||\n        !Number.isFinite(minutes) ||\n        minutes <= 0\n    ) {\n        flow.set(DISPATCH_TIMER_CONTEXT_KEY, 0);\n        return;\n    }\n\n    const expiresAt = Date.now() + minutes * DISPATCH_MINUTE_MS;\n\n    flow.set(DISPATCH_TIMER_CONTEXT_KEY, expiresAt);\n}\n\nfunction updateDispatchTimerAfterWrite(address) {\n    if (address === DISPATCH_ENABLE_REGISTER) {\n        const enabled = Number(\n            virtualRegisters[String(DISPATCH_ENABLE_REGISTER)] || 0\n        );\n\n        if (enabled === 1) {\n            const expiresAt = Number(\n                flow.get(DISPATCH_TIMER_CONTEXT_KEY) || 0\n            );\n\n            if (!expiresAt || expiresAt <= Date.now()) {\n                startDispatchTimer();\n            }\n        } else {\n            flow.set(DISPATCH_TIMER_CONTEXT_KEY, 0);\n        }\n\n        return;\n    }\n\n    if (address === DISPATCH_TIMER_REGISTER) {\n        startDispatchTimer();\n    }\n}\n\nfunction getDispatchTimerValue() {\n    const enabled = Number(\n        virtualRegisters[String(DISPATCH_ENABLE_REGISTER)] || 0\n    );\n\n    const storedValue = clampU16(\n        virtualRegisters[String(DISPATCH_TIMER_REGISTER)] || 0\n    );\n\n    if (enabled !== 1) {\n        return storedValue;\n    }\n\n    const expiresAt = Number(\n        flow.get(DISPATCH_TIMER_CONTEXT_KEY) || 0\n    );\n\n    if (!Number.isFinite(expiresAt) || expiresAt <= 0) {\n        return storedValue;\n    }\n\n    const remainingMs = expiresAt - Date.now();\n\n    if (remainingMs <= 0) {\n        flow.set(DISPATCH_TIMER_CONTEXT_KEY, 0);\n        return 0;\n    }\n\n    return clampU16(\n        Math.ceil(remainingMs / DISPATCH_MINUTE_MS)\n    );\n}\n\n// ============================================================\n// REGISTER READ / WRITE\n// ============================================================\n\nfunction readRegister(address) {\n    if (isProtectedRegister(address)) {\n        return clampU16(registerAt(address));\n    }\n\n    if (address === DISPATCH_TIMER_REGISTER) {\n        return getDispatchTimerValue();\n    }\n\n    const key = String(address);\n\n    if (Object.prototype.hasOwnProperty.call(virtualRegisters, key)) {\n        return clampU16(virtualRegisters[key]);\n    }\n\n    return clampU16(registerAt(address));\n}\n\nfunction writeVirtualRegister(address, value) {\n    if (isProtectedRegister(address)) {\n        return false;\n    }\n\n    virtualRegisters[String(address)] = clampU16(value);\n    updateDispatchTimerAfterWrite(address);\n\n    return true;\n}\n\nfunction readVirtualCoil(address) {\n    return virtualCoils[String(address)] ? 1 : 0;\n}\n\nfunction writeVirtualCoil(address, value) {\n    virtualCoils[String(address)] = value ? 1 : 0;\n}\n\nfunction saveVirtualState() {\n    flow.set(\"solis_virtual_registers\", virtualRegisters);\n    flow.set(\"solis_virtual_coils\", virtualCoils);\n}\n\n// ============================================================\n// WRITE LOG\n// ============================================================\n\nfunction logVirtualWrite(fc, peer, details) {\n    const now = Date.now();\n\n    const today = new Date(now).toLocaleDateString(\n        \"sv-SE\",\n        { timeZone: \"Europe/Amsterdam\" }\n    );\n\n    let lg = flow.get(\"solis_writelog\");\n\n    if (\n        !lg ||\n        typeof lg !== \"object\" ||\n        !Array.isArray(lg.entries) ||\n        lg.day !== today\n    ) {\n        lg = {\n            since: now,\n            day: today,\n            total: 0,\n            byFunction: {},\n            entries: []\n        };\n    }\n\n    const names = {\n        5: \"Write Single Coil\",\n        6: \"Write Single Register\",\n        15: \"Write Multiple Coils\",\n        16: \"Write Multiple Registers\",\n        22: \"Mask Write Register\",\n        23: \"Read/Write Multiple Registers\"\n    };\n\n    const entry = Object.assign({\n        timestamp: new Date(now).toISOString(),\n        client: peer,\n        fc: fc,\n        functionName: names[fc] || \"Write operation\",\n        accepted: true,\n        applied: true,\n        rejected: false\n    }, details || {});\n\n    lg.total++;\n\n    const fcKey = String(fc);\n    lg.byFunction[fcKey] = (lg.byFunction[fcKey] || 0) + 1;\n\n    lg.entries.unshift(entry);\n\n    if (lg.entries.length > MAX_WRITE_LOG) {\n        lg.entries.length = MAX_WRITE_LOG;\n    }\n\n    flow.set(\"solis_writelog\", lg);\n}\n\nfunction readHoldingWords(start, qty) {\n    const values = [];\n\n    for (let i = 0; i < qty; i++) {\n        values.push(readRegister(start + i));\n    }\n\n    return values;\n}\n\nfunction registerReadPdu(fc, start, qty) {\n    logRequest(fc, start, qty);\n\n    const pdu = Buffer.alloc(2 + qty * 2);\n    pdu[0] = fc;\n    pdu[1] = qty * 2;\n\n    for (let i = 0; i < qty; i++) {\n        pdu.writeUInt16BE(readRegister(start + i), 2 + i * 2);\n    }\n\n    return pdu;\n}\n\n// ============================================================\n// SOLIS REGISTER MAP\n// ============================================================\n\nfunction registerAt(address) {\n    if (address === 33000) return firmware.modelCode;\n    if (address === 33001) return firmware.dspMajor;\n    if (address === 33002) return firmware.hmiMajor;\n    if (address === 33003) return firmware.protocolVersion;\n\n    // Synthetic serial number: 33004-33019.\n    if (address >= 33004 && address <= 33019) {\n        const i = (address - 33004) * 2;\n\n        return (\n            (serialBytes[i] << 8) |\n            serialBytes[i + 1]\n        );\n    }\n\n    if (address === 33021) return firmware.dspSubversion;\n\n    // Lifetime PV energy.\n    if (address === 33029) return energyWords[0];\n    if (address === 33030) return energyWords[1];\n\n    // Daily PV energy unavailable.\n    if (address === 33035) return 0;\n\n    // Total PV input power.\n    if (address === 33057) return pvWords[0];\n    if (address === 33058) return pvWords[1];\n\n    // Rated apparent power.\n    // Supplied by RatedPower Inject and scaled in cache function.\n    if (address === 33067) return ratedPower;\n\n    if (address === 33069) return firmware.hmiSubversion;\n\n    // Operating status battery.\n    if (address === 33121) return operatingStatus;\n\n    // Battery charge/discharge direction.\n    // 0 = charging, 1 = discharging.\n    if (address === 33135) {\n        return batteryDischargeW > 0 ? 1 : 0;\n    }\n\n    if (address === 33139) return clampU16(batterySoc);\n    if (address === 33140) return batterySOH;\n\n    // Battery voltage, resolution 0.01 V.\n    if (address === 33141) return batteryVoltageRegister;\n\n    // Battery SOC limits.\n    if (address === 43010) return maxSOC;\n    if (address === 43011) return minSOC;\n\n    // Battery rated capacity in Ah.\n    if (address === 43019) return batteryCapacityRegister;\n\n    // Home load.\n    if (address === 33146) return homeLoadWords[0];\n    if (address === 33147) return homeLoadWords[1];\n\n    // Battery real-time power.\n    if (address === 33149) return batteryWords[0];\n    if (address === 33150) return batteryWords[1];\n\n    // Grid meter total active power.\n    if (address === 33263) return gridWords[0];\n    if (address === 33264) return gridWords[1];\n\n    // Remote Dispatch capability and status.\n    if (address === 34502) return 0xAA55;\n    if (address === 34503) return 1;\n\n    if (address === 34504) {\n        const dispatchRegisters = flow.get(\"solis_virtual_registers\") || {};\n        return Number(dispatchRegisters[\"44100\"] || 0) === 1 ? 2 : 0;\n    }\n\n    // Unavailable / unsupported registers.\n    if (\n        (address >= 33136 && address <= 33138) ||\n        (address >= 33142 && address <= 33145) ||\n        address === 33148 ||\n        address === 33245 ||\n        address === 34351 ||\n        address === 34393\n    ) {\n        return 0;\n    }\n\n    // Selected inverter type.\n    if (address === 35000) return phaseType;\n\n    return 0;\n}\n\nfunction exceptionPdu(fc, code) {\n    return Buffer.from([fc | 0x80, code]);\n}\n\n// ============================================================\n// REQUEST LOG\n// ============================================================\n\nfunction logRequest(fc, start, qty) {\n    const now = Date.now();\n\n    const today = new Date(now).toLocaleDateString(\n        \"sv-SE\",\n        { timeZone: \"Europe/Amsterdam\" }\n    );\n\n    let lg = flow.get(\"solis_reqlog\");\n\n    if (\n        !lg ||\n        typeof lg !== \"object\" ||\n        !lg.ranges ||\n        typeof lg.ranges !== \"object\"\n    ) {\n        lg = {\n            since: now,\n            total: 0,\n            dropped: 0,\n            ranges: {},\n            day: today\n        };\n    }\n\n    if (lg.day !== today) {\n        lg = {\n            since: now,\n            total: 0,\n            dropped: 0,\n            ranges: {},\n            day: today\n        };\n    }\n\n    const end = start + qty - 1;\n    const key = fc + \":\" + start + \"-\" + end;\n\n    let r = lg.ranges[key];\n\n    if (!r && Object.keys(lg.ranges).length < MAX_LOG_RANGES) {\n        r = lg.ranges[key] = {\n            fc: fc,\n            start: start,\n            end: end,\n            count: 0,\n            last: 0\n        };\n    }\n\n    if (r) {\n        r.count++;\n        r.last = now;\n    } else {\n        lg.dropped = (lg.dropped || 0) + 1;\n    }\n\n    lg.total++;\n\n    flow.set(\"solis_reqlog\", lg);\n}\n\n// ============================================================\n// MODBUS RESPONSE BUILDER\n// ============================================================\n\nfunction buildResponse(request) {\n    const tid = request.readUInt16BE(0);\n    const pid = request.readUInt16BE(2);\n    const unit = request[6];\n    const fc = request[7];\n    const pduIn = request.subarray(7);\n\n    let pdu;\n\n    if (pid !== 0 || pduIn.length < 1) {\n        return null;\n    }\n\n    // Read Input Registers / Read Holding Registers.\n    if (fc === 4 || fc === 3) {\n        if (pduIn.length !== 5) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const start = pduIn.readUInt16BE(1);\n            const qty = pduIn.readUInt16BE(3);\n\n            if (qty < 1 || qty > 125 || start + qty > 65536) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                pdu = registerReadPdu(fc, start, qty);\n            }\n        }\n\n    // Read Coils / Read Discrete Inputs.\n    } else if (fc === 1 || fc === 2) {\n        if (pduIn.length !== 5) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const start = pduIn.readUInt16BE(1);\n            const qty = pduIn.readUInt16BE(3);\n\n            if (qty < 1 || qty > 2000 || start + qty > 65536) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                const byteCount = Math.ceil(qty / 8);\n\n                pdu = Buffer.alloc(2 + byteCount);\n                pdu[0] = fc;\n                pdu[1] = byteCount;\n\n                for (let i = 0; i < qty; i++) {\n                    if (readVirtualCoil(start + i)) {\n                        pdu[2 + Math.floor(i / 8)] |= (1 << (i % 8));\n                    }\n                }\n            }\n        }\n\n    // Write Single Coil.\n    } else if (fc === 5) {\n        if (pduIn.length !== 5) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const address = pduIn.readUInt16BE(1);\n            const rawValue = pduIn.readUInt16BE(3);\n\n            if (rawValue !== 0x0000 && rawValue !== 0xFF00) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                const value = rawValue === 0xFF00 ? 1 : 0;\n\n                writeVirtualCoil(address, value);\n                saveVirtualState();\n\n                logVirtualWrite(fc, peer, {\n                    start: address,\n                    quantity: 1,\n                    values: [value],\n                    applied: true\n                });\n\n                pdu = Buffer.from(pduIn);\n            }\n        }\n\n    // Write Single Register.\n    } else if (fc === 6) {\n        if (pduIn.length !== 5) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const address = pduIn.readUInt16BE(1);\n            const value = pduIn.readUInt16BE(3);\n\n            const applied = writeVirtualRegister(address, value);\n            saveVirtualState();\n\n            logVirtualWrite(fc, peer, {\n                start: address,\n                quantity: 1,\n                values: [value],\n                applied: applied,\n                protectedRegisters: applied ? [] : [address],\n                details: applied\n                    ? \"Stored in virtual register map\"\n                    : \"Acknowledged and logged; live Victron/identity register is protected\"\n            });\n\n            pdu = Buffer.from(pduIn);\n        }\n\n    // Write Multiple Coils.\n    } else if (fc === 15) {\n        if (pduIn.length < 6) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const start = pduIn.readUInt16BE(1);\n            const qty = pduIn.readUInt16BE(3);\n            const byteCount = pduIn[5];\n            const expectedBytes = Math.ceil(qty / 8);\n\n            if (\n                qty < 1 ||\n                qty > 1968 ||\n                start + qty > 65536 ||\n                byteCount !== expectedBytes ||\n                pduIn.length !== 6 + byteCount\n            ) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                const values = [];\n\n                for (let i = 0; i < qty; i++) {\n                    const value =\n                        (pduIn[6 + Math.floor(i / 8)] >> (i % 8)) & 1;\n\n                    writeVirtualCoil(start + i, value);\n                    values.push(value);\n                }\n\n                saveVirtualState();\n\n                logVirtualWrite(fc, peer, {\n                    start: start,\n                    quantity: qty,\n                    values: values.slice(0, 256),\n                    truncated: values.length > 256,\n                    applied: true\n                });\n\n                pdu = Buffer.from([\n                    fc,\n                    pduIn[1],\n                    pduIn[2],\n                    pduIn[3],\n                    pduIn[4]\n                ]);\n            }\n        }\n\n    // Write Multiple Registers.\n    } else if (fc === 16) {\n        if (pduIn.length < 6) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const start = pduIn.readUInt16BE(1);\n            const qty = pduIn.readUInt16BE(3);\n            const byteCount = pduIn[5];\n\n            if (\n                qty < 1 ||\n                qty > 123 ||\n                start + qty > 65536 ||\n                byteCount !== qty * 2 ||\n                pduIn.length !== 6 + byteCount\n            ) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                const values = [];\n                const protectedRegisters = [];\n                let appliedCount = 0;\n\n                for (let i = 0; i < qty; i++) {\n                    const value = pduIn.readUInt16BE(6 + i * 2);\n                    values.push(value);\n\n                    if (writeVirtualRegister(start + i, value)) {\n                        appliedCount++;\n                    } else {\n                        protectedRegisters.push(start + i);\n                    }\n                }\n\n                saveVirtualState();\n\n                logVirtualWrite(fc, peer, {\n                    start: start,\n                    quantity: qty,\n                    values: values.slice(0, 125),\n                    applied: protectedRegisters.length === 0,\n                    appliedCount: appliedCount,\n                    protectedRegisters: protectedRegisters,\n                    truncated: false,\n                    details: protectedRegisters.length\n                        ? \"Protected live registers acknowledged but not overridden\"\n                        : \"Stored in virtual register map\"\n                });\n\n                pdu = Buffer.from([\n                    fc,\n                    pduIn[1],\n                    pduIn[2],\n                    pduIn[3],\n                    pduIn[4]\n                ]);\n            }\n        }\n\n    // Mask Write Register.\n    } else if (fc === 22) {\n        if (pduIn.length !== 7) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const address = pduIn.readUInt16BE(1);\n            const andMask = pduIn.readUInt16BE(3);\n            const orMask = pduIn.readUInt16BE(5);\n\n            const current = readRegister(address);\n            const value =\n                ((current & andMask) | (orMask & (~andMask))) & 0xFFFF;\n\n            const applied = writeVirtualRegister(address, value);\n            saveVirtualState();\n\n            logVirtualWrite(fc, peer, {\n                start: address,\n                quantity: 1,\n                values: [value],\n                details: {\n                    andMask: andMask,\n                    orMask: orMask,\n                    previousValue: current\n                },\n                applied: applied,\n                protectedRegisters: applied ? [] : [address]\n            });\n\n            pdu = Buffer.from(pduIn);\n        }\n\n    // Read/Write Multiple Registers.\n    } else if (fc === 23) {\n        if (pduIn.length < 10) {\n            pdu = exceptionPdu(fc, 3);\n        } else {\n            const readStart = pduIn.readUInt16BE(1);\n            const readQty = pduIn.readUInt16BE(3);\n            const writeStart = pduIn.readUInt16BE(5);\n            const writeQty = pduIn.readUInt16BE(7);\n            const byteCount = pduIn[9];\n\n            if (\n                readQty < 1 ||\n                readQty > 125 ||\n                readStart + readQty > 65536 ||\n                writeQty < 1 ||\n                writeQty > 121 ||\n                writeStart + writeQty > 65536 ||\n                byteCount !== writeQty * 2 ||\n                pduIn.length !== 10 + byteCount\n            ) {\n                pdu = exceptionPdu(fc, 3);\n            } else {\n                const values = [];\n                const protectedRegisters = [];\n                let appliedCount = 0;\n\n                for (let i = 0; i < writeQty; i++) {\n                    const value = pduIn.readUInt16BE(10 + i * 2);\n                    values.push(value);\n\n                    if (writeVirtualRegister(writeStart + i, value)) {\n                        appliedCount++;\n                    } else {\n                        protectedRegisters.push(writeStart + i);\n                    }\n                }\n\n                saveVirtualState();\n\n                logVirtualWrite(fc, peer, {\n                    start: writeStart,\n                    quantity: writeQty,\n                    values: values.slice(0, 125),\n                    readStart: readStart,\n                    readQuantity: readQty,\n                    applied: protectedRegisters.length === 0,\n                    appliedCount: appliedCount,\n                    protectedRegisters: protectedRegisters,\n                    details: protectedRegisters.length\n                        ? \"Protected live registers acknowledged but not overridden\"\n                        : \"Stored in virtual register map\"\n                });\n\n                pdu = registerReadPdu(23, readStart, readQty);\n            }\n        }\n\n    // Diagnostics: echo request.\n    } else if (fc === 8) {\n        pdu = Buffer.from(pduIn);\n\n    // Report Slave ID.\n    } else if (fc === 17) {\n        const id = Buffer.from(inverterModel, \"ascii\");\n\n        pdu = Buffer.concat([\n            Buffer.from([17, id.length + 1]),\n            id,\n            Buffer.from([0xFF])\n        ]);\n\n    // Read Device Identification.\n    } else if (fc === 43 && pduIn.length >= 4 && pduIn[1] === 14) {\n        const objects = [\n            [0, Buffer.from(\"Ginlong\", \"ascii\")],\n            [1, Buffer.from(inverterModel, \"ascii\")],\n            [2, Buffer.from(\"1.0\", \"ascii\")]\n        ];\n\n        const parts = [\n            Buffer.from([43, 14, 1, 1, 0, 0, objects.length])\n        ];\n\n        for (const [id, value] of objects) {\n            parts.push(Buffer.from([id, value.length]), value);\n        }\n\n        pdu = Buffer.concat(parts);\n\n    } else {\n        pdu = exceptionPdu(fc, 1);\n    }\n\n    const out = Buffer.alloc(7 + pdu.length);\n\n    out.writeUInt16BE(tid, 0);\n    out.writeUInt16BE(0, 2);\n    out.writeUInt16BE(1 + pdu.length, 4);\n\n    out[6] = unit;\n    pdu.copy(out, 7);\n\n    return out;\n}\n\n// ============================================================\n// PROCESS INCOMING MODBUS TCP FRAMES\n// ============================================================\n\nconst replies = [];\n\nwhile (rx.length >= 7) {\n    const protocolId = rx.readUInt16BE(2);\n    const length = rx.readUInt16BE(4);\n\n    // Resynchronize after an invalid MBAP header.\n    if (protocolId !== 0 || length < 2 || length > 254) {\n        rx = rx.subarray(1);\n        continue;\n    }\n\n    const frameLength = 6 + length;\n\n    if (rx.length < frameLength) {\n        break;\n    }\n\n    const frame = rx.subarray(0, frameLength);\n    rx = rx.subarray(frameLength);\n\n    const response = buildResponse(frame);\n\n    if (response) {\n        const outMsg = {\n            payload: response\n        };\n\n        if (msg._session) {\n            outMsg._session = msg._session;\n        }\n\n        replies.push(outMsg);\n    }\n}\n\n// A valid incomplete Modbus TCP frame can contain at most 259 bytes.\n// Drop anything larger rather than retaining malformed data.\nif (rx.length > MAX_RX_BUFFER) {\n    rx = Buffer.alloc(0);\n    node.warn(\"Invalid or oversized Modbus buffer from \" + peer);\n}\n\n// Keep only clients with an incomplete frame.\n// Completed/empty buffers are removed immediately.\nif (rx.length > 0) {\n    clients[peer] = {\n        buffer: Buffer.from(rx),\n        lastSeen: now\n    };\n} else {\n    delete clients[peer];\n}\n\ncontext.set(\"solis_tcp_clients\", clients);\n\n// ============================================================\n// NODE STATUS AND OUTPUT\n// ============================================================\n\nif (replies.length) {\n    node.status({\n        fill: \"green\",\n        shape: \"dot\",\n        text: \"Modbus replies: \" + replies.length +\n            \" | Model: \" + inverterModel +\n            \" | Rated: \" + ratedPower +\n            \" | DSP: \" +\n            firmware.dspMajor.toString(16).padStart(2, \"0\").toUpperCase() +\n            firmware.dspSubversion.toString(16).padStart(2, \"0\").toUpperCase() +\n            \" | HMI: \" +\n            firmware.hmiMajor.toString(16).padStart(2, \"0\").toUpperCase() +\n            firmware.hmiSubversion.toString(16).padStart(2, \"0\").toUpperCase() +\n            \" | SOH: \" + batterySOH + \"%\" +\n            \" | SOC: \" + minSOC + \"-\" + maxSOC + \"%\" +\n            \" | Writes: \" + ((flow.get(\"solis_writelog\") || {}).total || 0)\n    });\n}\n\nreturn [replies];\n",
         "outputs": 1,
@@ -43,14 +43,14 @@
         "y": 540,
         "wires": [
             [
-                "db230dc3a6457e88"
+                "ba640e63d696b443"
             ]
         ]
     },
     {
-        "id": "db230dc3a6457e88",
+        "id": "ba640e63d696b443",
         "type": "tcp out",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Reply to Tibber client",
         "host": "",
         "port": "",
@@ -62,21 +62,21 @@
         "wires": []
     },
     {
-        "id": "a89131f7e8051f97",
+        "id": "638858c9d710ad89",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
-        "service": "com.victronenergy.grid/30",
+        "service": "com.victronenergy.grid/0",
         "path": "/Ac/Power",
         "serviceObj": {
-            "service": "com.victronenergy.grid/30",
-            "name": "EM540 Grid (30)"
+            "service": "com.victronenergy.grid/0",
+            "name": "Victron Grid (0)"
         },
         "pathObj": {
             "path": "/Ac/Power",
             "name": "/Ac/Power",
             "type": "number",
-            "value": 579.6
+            "value": 9466
         },
         "name": "Grid power",
         "onlyChanges": false,
@@ -90,14 +90,14 @@
         "y": 860,
         "wires": [
             [
-                "689f759cc6f33db9"
+                "57289099df333c65"
             ]
         ]
     },
     {
-        "id": "689f759cc6f33db9",
+        "id": "57289099df333c65",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag gridTotal",
         "rules": [
             {
@@ -117,14 +117,14 @@
         "y": 860,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "1d325f9f2ade1b79",
+        "id": "f8716ac5fee006e2",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/20",
         "path": "/Ac/Power",
@@ -149,14 +149,14 @@
         "y": 1150,
         "wires": [
             [
-                "03f321a3a8b4cca6"
+                "ed24912d01e23682"
             ]
         ]
     },
     {
-        "id": "03f321a3a8b4cca6",
+        "id": "ed24912d01e23682",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag pvAC1",
         "rules": [
             {
@@ -176,14 +176,14 @@
         "y": 1150,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "7158aa5b0eaf1e90",
+        "id": "f48d194165efeb9c",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/21",
         "path": "/Ac/Power",
@@ -209,14 +209,14 @@
         "y": 1200,
         "wires": [
             [
-                "19a69f891c2e5376"
+                "cfdf8f1a92a0b905"
             ]
         ]
     },
     {
-        "id": "19a69f891c2e5376",
+        "id": "cfdf8f1a92a0b905",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag pvAC2",
         "rules": [
             {
@@ -236,14 +236,14 @@
         "y": 1200,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "a4e875e0f50ee1a6",
+        "id": "d825c31577e28fe2",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/277",
         "path": "/Yield/Power",
@@ -268,14 +268,14 @@
         "y": 1250,
         "wires": [
             [
-                "376c400c9bb91af2"
+                "196eeea7113ae8b6"
             ]
         ]
     },
     {
-        "id": "376c400c9bb91af2",
+        "id": "196eeea7113ae8b6",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag pvDC1",
         "rules": [
             {
@@ -295,14 +295,14 @@
         "y": 1250,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "73efe1062f8cb8d9",
+        "id": "929c8a169cc729db",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/278",
         "path": "/Yield/Power",
@@ -327,14 +327,14 @@
         "y": 1300,
         "wires": [
             [
-                "99eb03157979f061"
+                "a9e0a17771572cac"
             ]
         ]
     },
     {
-        "id": "99eb03157979f061",
+        "id": "a9e0a17771572cac",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag pvDC2",
         "rules": [
             {
@@ -354,14 +354,14 @@
         "y": 1300,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "7d0b18d645920873",
+        "id": "0b8a7dec81cbbb59",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/20",
         "path": "/Ac/Energy/Forward",
@@ -386,14 +386,14 @@
         "y": 1350,
         "wires": [
             [
-                "afb759611066c1d7"
+                "bd94974e00073ab4"
             ]
         ]
     },
     {
-        "id": "afb759611066c1d7",
+        "id": "bd94974e00073ab4",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag energyAC1",
         "rules": [
             {
@@ -413,14 +413,14 @@
         "y": 1350,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "c0b2f927eca9e3f7",
+        "id": "0abd7f55b9f7b924",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/21",
         "path": "/Ac/Energy/Forward",
@@ -446,14 +446,14 @@
         "y": 1400,
         "wires": [
             [
-                "f43c4e575ab428a9"
+                "7c87a703480616b9"
             ]
         ]
     },
     {
-        "id": "f43c4e575ab428a9",
+        "id": "7c87a703480616b9",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag energyAC2",
         "rules": [
             {
@@ -473,14 +473,14 @@
         "y": 1400,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "8dadfab45c8c14ab",
+        "id": "f64c18cd144a6eaa",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/277",
         "path": "/Yield/System",
@@ -505,14 +505,14 @@
         "y": 1450,
         "wires": [
             [
-                "fd8e3f539d2b7231"
+                "e58e90460d13514e"
             ]
         ]
     },
     {
-        "id": "fd8e3f539d2b7231",
+        "id": "e58e90460d13514e",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag energyDC1",
         "rules": [
             {
@@ -532,14 +532,14 @@
         "y": 1450,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "bb1d3315fc97371b",
+        "id": "68fe5fa30090e4fe",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/278",
         "path": "/Yield/System",
@@ -564,14 +564,14 @@
         "y": 1500,
         "wires": [
             [
-                "ade1ba4f9c30e369"
+                "c85894da468b91b9"
             ]
         ]
     },
     {
-        "id": "ade1ba4f9c30e369",
+        "id": "c85894da468b91b9",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag energyDC2",
         "rules": [
             {
@@ -591,14 +591,14 @@
         "y": 1500,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "72d9fe48cb2c0207",
+        "id": "d32b3329ecf32c6b",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Soc",
@@ -623,14 +623,14 @@
         "y": 1100,
         "wires": [
             [
-                "c2d612dc35de02c4"
+                "0c6b3d3f14f884f4"
             ]
         ]
     },
     {
-        "id": "c2d612dc35de02c4",
+        "id": "0c6b3d3f14f884f4",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag batterySoc",
         "rules": [
             {
@@ -650,14 +650,14 @@
         "y": 1100,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "6ea0a9573ce589c3",
+        "id": "fe214bf30eab91b4",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.battery/512",
         "path": "/Dc/0/Power",
@@ -683,14 +683,14 @@
         "y": 920,
         "wires": [
             [
-                "4d85f633fad5ff58"
+                "7b5f613f23cfe614"
             ]
         ]
     },
     {
-        "id": "4d85f633fad5ff58",
+        "id": "7b5f613f23cfe614",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag batteryW",
         "rules": [
             {
@@ -710,14 +710,14 @@
         "y": 920,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "f8495c79b4d148b2",
+        "id": "86569d1aeac249e3",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L1/Power",
@@ -742,14 +742,14 @@
         "y": 1550,
         "wires": [
             [
-                "3c57e171244f97d0"
+                "e41250c5aaf0ede6"
             ]
         ]
     },
     {
-        "id": "3c57e171244f97d0",
+        "id": "e41250c5aaf0ede6",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag ConsumL1",
         "rules": [
             {
@@ -769,14 +769,14 @@
         "y": 1550,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "ee65644c563b5067",
+        "id": "74d634b748cd249a",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L2/Power",
@@ -801,14 +801,14 @@
         "y": 1600,
         "wires": [
             [
-                "bee7d135ca7de29b"
+                "2c60e7653a1e6df3"
             ]
         ]
     },
     {
-        "id": "bee7d135ca7de29b",
+        "id": "2c60e7653a1e6df3",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag ConsumL2",
         "rules": [
             {
@@ -828,14 +828,14 @@
         "y": 1600,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "5baa37e5e497adf0",
+        "id": "687117ab1e7b6532",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L3/Power",
@@ -860,14 +860,14 @@
         "y": 1650,
         "wires": [
             [
-                "8d7de1e14c79981f"
+                "66350023c653f8d4"
             ]
         ]
     },
     {
-        "id": "8d7de1e14c79981f",
+        "id": "66350023c653f8d4",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag ConsumL3",
         "rules": [
             {
@@ -887,14 +887,14 @@
         "y": 1650,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "4f7d06ce72b3eac4",
+        "id": "bd5ae74055b7adeb",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Cache + afgeleide waarden",
         "func": "\n// Cache + derived values for the Solis Modbus proxy\nconst MAX_AGE = 30000;\n\nconst KEYS = [\n    \"gridTotal\", \"batteryW\", \"batterySoc\",\n    \"batteryV\", \"batteryCap\",\n    \"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\",\n    \"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\",\n    \"ConsumL1\", \"ConsumL2\", \"ConsumL3\"\n];\n\nconst now = Date.now();\nconst raw = context.get(\"raw\") || {};\n\n// ------------------------------------------------------------\n// VICTRON SYSTEM NAME\n// ------------------------------------------------------------\n\nif (msg.topic === \"systemname\") {\n    const value = msg.payload && typeof msg.payload === \"object\"\n        ? msg.payload.value\n        : msg.payload;\n\n    const name = String(value == null ? \"\" : value).trim();\n\n    if (name) {\n        flow.set(\"solis_systemname\", name);\n    }\n\n    return null;\n}\n\n// ------------------------------------------------------------\n// RATED POWER - SOLIS REGISTER 33067\n// ------------------------------------------------------------\n//\n// Inject:\n// msg.topic   = \"RatedPower\"\n// msg.payload = rated power in Watt\n//\n// Solis register 33067:\n// Rated apparent power, UInt16\n// Scale factor: 10 VA\n//\n// Example:\n// 15000 W -> register value 1500\n// 60000 W -> register value 6000\n//\n\nif (msg.topic === \"RatedPower\") {\n    const value = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(value) ||\n        value < 0 ||\n        value > 655350\n    ) {\n        node.warn(`Invalid RatedPower: ${msg.payload}`);\n        return null;\n    }\n\n    const registerValue = Math.round(value / 10);\n\n    flow.set(\"solis_rated_power\", registerValue);\n\n \n\n    return null;\n}\n\n// ------------------------------------------------------------\n// BATTERY SOC LIMITS\n// ------------------------------------------------------------\n\nif (msg.topic === \"MaxSOC\" || msg.topic === \"MinSOC\") {\n    const value = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(value) ||\n        value < 0 ||\n        value > 100\n    ) {\n        node.warn(`Invalid ${msg.topic}: ${msg.payload}`);\n        return null;\n    }\n\n    if (msg.topic === \"MaxSOC\") {\n        flow.set(\"solis_max_soc\", value);\n    } else {\n        flow.set(\"solis_min_soc\", value);\n    }\n\n    return null;\n}\n\n// ------------------------------------------------------------\n// BATTERY STATE OF HEALTH\n// ------------------------------------------------------------\n\nif (msg.topic === \"SOH\") {\n    const value = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(value) ||\n        value < 0 ||\n        value > 100\n    ) {\n        node.warn(`Invalid SOH: ${msg.payload}`);\n        return null;\n    }\n\n    flow.set(\"solis_battery_soh\", value);\n    return null;\n}\n\n// ------------------------------------------------------------\n// STORE NUMERIC TELEMETRY\n// ------------------------------------------------------------\n\nif (KEYS.includes(msg.topic)) {\n    let v = msg.payload;\n\n    if (v !== null && typeof v === \"object\") {\n        v = v.value;\n    }\n\n    if (\n        v !== null &&\n        v !== undefined &&\n        v !== \"\" &&\n        Number.isFinite(Number(v))\n    ) {\n        raw[msg.topic] = {\n            value: Number(v),\n            ts: now\n        };\n\n        context.set(\"raw\", raw);\n    }\n}\n\n// ============================================================\n// SOLIS REMOTE DISPATCH\n// ============================================================\n//\n// 34502 = Remote Dispatch capability\n// 34503 = Remote Dispatch version\n// 34504 = Remote Dispatch running status\n//\n// 44100-44104 = Master switch / system settings\n// 44105-44115 = Real-time control\n// 44116-44199 = TOU control area\n//\n// All values are virtual. No commands are sent to Victron.\n//\n\nconst virtualRegisters =\n    flow.get(\"solis_virtual_registers\") || {};\n\n// Read-only Remote Dispatch identification registers.\n\nif (virtualRegisters[34502] === undefined) {\n    virtualRegisters[34502] = 0xAA55;\n}\n\nif (virtualRegisters[34503] === undefined) {\n    virtualRegisters[34503] = 0x0001;\n}\n\nif (virtualRegisters[34504] === undefined) {\n    virtualRegisters[34504] = 0x0000;\n}\n\n// Remote Dispatch initial values.\n// Only initialize missing registers.\n// Never overwrite values received from virtual Modbus writes.\n\nconst dispatchDefaults = {\n    // Control block 1: master switch\n    44100: 0,\n    44101: 5,\n    44102: 0,\n    44103: 0,\n    44104: 0,\n\n    // Control block 2: real-time control\n    44105: 1,\n    44106: 0,\n    44107: 0,\n    44108: 0,\n\n    // Remaining real-time registers\n    44109: 0,\n    44110: 0,\n    44111: 0,\n    44112: 0,\n    44113: 0,\n    44114: 0,\n    44115: 0\n};\n\n// Initialize real-time control registers.\n\nfor (const [address, value] of Object.entries(dispatchDefaults)) {\n    const register = Number(address);\n\n    if (virtualRegisters[register] === undefined) {\n        virtualRegisters[register] = value;\n    }\n}\n\n// Initialize TOU register area.\n\nfor (let address = 44116; address <= 44199; address++) {\n    if (virtualRegisters[address] === undefined) {\n        virtualRegisters[address] = 0;\n    }\n}\n\n// Store virtual register map.\n\nflow.set(\"solis_virtual_registers\", virtualRegisters);\n\n// Convenient individual values for dashboard/debugging.\n\nflow.set(\"solis_dispatch_enabled\", virtualRegisters[44100]);\nflow.set(\"solis_dispatch_failsafe\", virtualRegisters[44101]);\nflow.set(\"solis_dispatch_mode\", virtualRegisters[44105]);\n\n// Dispatch status.\n\nif (virtualRegisters[34504] === undefined) {\n    virtualRegisters[34504] = 0;\n}\n\nflow.set(\"solis_dispatch_status\", virtualRegisters[34504]);\n\n// Persist status initialization.\n\nflow.set(\"solis_virtual_registers\", virtualRegisters);\n\n// ============================================================\n// DERIVED VALUES\n// ============================================================\n\nconst get = k => {\n    const e = raw[k];\n    return e && (now - e.ts) <= MAX_AGE ? e : null;\n};\n\nfunction sum(keys, needAll) {\n    const list = keys.map(get);\n    const ok = list.filter(Boolean);\n\n    if (needAll ? ok.length !== keys.length : ok.length === 0) {\n        return null;\n    }\n\n    return {\n        value: ok.reduce((a, e) => a + e.value, 0),\n        ts: Math.min(...ok.map(e => e.ts))\n    };\n}\n\nfunction publish(name, e) {\n    if (e) {\n        flow.set(\"solis_\" + name, e.value);\n    }\n\n    flow.set(\"solis_ts_\" + name, e ? e.ts : 0);\n}\n\n// Grid and battery.\n\npublish(\"gridTotal\", get(\"gridTotal\"));\npublish(\"batteryW\", get(\"batteryW\"));\npublish(\"batterySoc\", get(\"batterySoc\"));\n\n// Battery voltage and capacity.\n\npublish(\"batteryV\", get(\"batteryV\"));\npublish(\"batteryCap\", get(\"batteryCap\"));\n\n// Optional PV sources.\n\npublish(\n    \"pvW\",\n    sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"], false)\n);\n\n// Optional lifetime energy sources.\n\npublish(\n    \"totalEnergyKWh\",\n    sum([\"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\"], false)\n);\n\n// Home load: sum all valid, fresh phase measurements.\n\nconst load = sum(\n    [\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"],\n    false\n);\n\npublish(\n    \"homeLoadW\",\n    load && {\n        value: Math.max(0, load.value),\n        ts: load.ts\n    }\n);\n\n// ------------------------------------------------------------\n// SOLIS BATTERY OPERATING STATUS - REGISTER 33121\n// ------------------------------------------------------------\n//\n// Bit 0 = Normal operation.\n// Report normal operation while battery power and SOC are fresh.\n//\n\nconst battery = get(\"batteryW\");\nconst batterySoc = get(\"batterySoc\");\n\nconst operatingStatus =\n    battery !== null && batterySoc !== null\n        ? 1\n        : 0;\n\nflow.set(\"solis_operating_status\", operatingStatus);\n\n// ------------------------------------------------------------\n// SOLIS PHASE TYPE - REGISTER 35000\n// ------------------------------------------------------------\n//\n// 2030 = Single-phase LV\n// 2050 = Three-phase LV\n//\n\nconst phaseType = Number(flow.get(\"solis_phase_type\"));\n\nif (phaseType !== 2030 && phaseType !== 2050) {\n    flow.set(\"solis_phase_type\", 2050);\n}\n\n// ------------------------------------------------------------\n// SOLIS FIRMWARE IDENTIFICATION\n// ------------------------------------------------------------\n\nconst firmware = {\n    solis_model_code: 0,\n    solis_dsp_major: 0x0F,\n    solis_hmi_major: 0x4F,\n    solis_protocol_version: 0,\n    solis_dsp_subversion: 0xA2,\n    solis_hmi_subversion: 0x03\n};\n\nfor (const [key, value] of Object.entries(firmware)) {\n    flow.set(key, value);\n}\n\n// ------------------------------------------------------------\n// BATTERY SOH DEFAULT\n// ------------------------------------------------------------\n//\n// An existing Inject-configured value is preserved.\n//\n\nif (flow.get(\"solis_battery_soh\") === undefined) {\n    flow.set(\"solis_battery_soh\", 100);\n}\n\nreturn null;\n",
         "outputs": 0,
@@ -908,9 +908,9 @@
         "wires": []
     },
     {
-        "id": "2b1323605752636c",
+        "id": "ba8d27acf3ace522",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Dashboard verversen (10 s)",
         "props": [
             {
@@ -928,14 +928,14 @@
         "y": 620,
         "wires": [
             [
-                "aa2b45a9c8640c39"
+                "62e84789cb8f9bed"
             ]
         ]
     },
     {
-        "id": "aa2b45a9c8640c39",
+        "id": "62e84789cb8f9bed",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Lees waarden voor dashboard",
         "func": "\n// ==================================================\n// SOLIS PROXY DASHBOARD DATA\n// ==================================================\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\nconst MAX_LOG_RANGES = 200;\nconst MAX_WRITE_LOG = 100;\n\nconst today = new Date(now).toLocaleDateString(\"sv-SE\", {\n    timeZone: \"Europe/Amsterdam\"\n});\n\nconst p = {};\n\nconst keys = [\n    \"pvW\",\n    \"gridTotal\",\n    \"batteryW\",\n    \"batterySoc\",\n    \"batteryV\",\n    \"batteryCap\",\n    \"homeLoadW\",\n    \"totalEnergyKWh\"\n];\n\np.systemName = String(flow.get(\"solis_systemname\") || \"Victron GX\");\np.phaseType = Number(flow.get(\"solis_phase_type\")) === 2030 ? 2030 : 2050;\n\n// --------------------------------------------------\n// CONFIGURATIE\n// --------------------------------------------------\n\nconst maxSOC = Number(flow.get(\"solis_max_soc\") ?? 100);\nconst minSOC = Number(flow.get(\"solis_min_soc\") ?? 10);\nconst batterySOH = Number(flow.get(\"solis_battery_soh\") ?? 100);\n\n// RatedPower: cachefunctie schaalt al om.\n// Voorbeeld: 15000 W -> 1500 registereenheden.\nconst ratedPowerRaw = Number(flow.get(\"solis_rated_power\") ?? 0);\n\nconst ratedPowerRegister =\n    Number.isFinite(ratedPowerRaw) &&\n    ratedPowerRaw >= 0 &&\n    ratedPowerRaw <= 65535\n        ? Math.round(ratedPowerRaw)\n        : 0;\n\np.maxSOC = Number.isFinite(maxSOC) ? maxSOC : 100;\np.minSOC = Number.isFinite(minSOC) ? minSOC : 10;\n\np.batterySOH =\n    Number.isFinite(batterySOH) && batterySOH >= 0 && batterySOH <= 100\n        ? batterySOH\n        : 100;\n\n// RatedPower voor dashboard.\np.ratedPower = {\n    value: ratedPowerRegister * 10,\n    register: ratedPowerRegister,\n    registerAddress: 33067\n};\n\n// --------------------------------------------------\n// TELEMETRIE EN VERSHEIDSCONTROLE\n// --------------------------------------------------\n\nfor (const k of keys) {\n    const raw = flow.get(\"solis_\" + k);\n    const ts = Number(flow.get(\"solis_ts_\" + k) || 0);\n    const age = ts > 0 ? now - ts : null;\n\n    const ok =\n        ts > 0 &&\n        age >= 0 &&\n        age <= MAX_AGE &&\n        raw !== undefined &&\n        raw !== null &&\n        Number.isFinite(Number(raw));\n\n    p[k] = {\n        value: ok ? Number(raw) : null,\n        fresh: ok,\n        age: age\n    };\n}\n\n// Alle essentiële live meetwaarden moeten vers zijn.\nconst requiredTelemetry = [\n    \"pvW\",\n    \"gridTotal\",\n    \"batteryW\",\n    \"batterySoc\",\n    \"homeLoadW\"\n];\n\np.allFresh = requiredTelemetry.every(k => p[k].fresh);\n\np.freshCount = keys.filter(k => p[k].fresh).length;\np.telemetryCount = keys.length;\n\np.operatingStatus =\n    Number(flow.get(\"solis_operating_status\") ?? 0) === 1 ? 1 : 0;\n\np.updatedAt = now;\n\n// --------------------------------------------------\n// FIRMWARE IDENTIFICATIE\n// --------------------------------------------------\n\np.firmware = {\n    modelCode: Number(flow.get(\"solis_model_code\") ?? 0),\n    dspMajor: Number(flow.get(\"solis_dsp_major\") ?? 0),\n    hmiMajor: Number(flow.get(\"solis_hmi_major\") ?? 0),\n    protocolVersion: Number(flow.get(\"solis_protocol_version\") ?? 0),\n    dspSubversion: Number(flow.get(\"solis_dsp_subversion\") ?? 0),\n    hmiSubversion: Number(flow.get(\"solis_hmi_subversion\") ?? 0)\n};\n\nfunction hexByte(value) {\n    return Math.max(0, Math.min(255, Math.round(Number(value) || 0)))\n        .toString(16)\n        .padStart(2, \"0\")\n        .toUpperCase();\n}\n\np.firmware.dspVersion =\n    hexByte(p.firmware.dspMajor) +\n    hexByte(p.firmware.dspSubversion);\n\np.firmware.hmiVersion =\n    hexByte(p.firmware.hmiMajor) +\n    hexByte(p.firmware.hmiSubversion);\n\n// --------------------------------------------------\n// MODBUS REGISTERWAARDEN\n// --------------------------------------------------\n\nconst value = k => p[k].fresh ? p[k].value : null;\nconst round = v => v === null ? null : Math.round(v);\n\nconst pvW = value(\"pvW\");\nconst gridW = value(\"gridTotal\");\nconst batW = value(\"batteryW\");\nconst soc = value(\"batterySoc\");\nconst batteryV = value(\"batteryV\");\nconst batteryCap = value(\"batteryCap\");\nconst homeLoadW = value(\"homeLoadW\");\nconst energyKWh = value(\"totalEnergyKWh\");\n\np.reg = {\n    modelCode: round(p.firmware.modelCode),\n    dspMajor: round(p.firmware.dspMajor),\n    hmiMajor: round(p.firmware.hmiMajor),\n    protocolVersion: round(p.firmware.protocolVersion),\n    dspSubversion: round(p.firmware.dspSubversion),\n    hmiSubversion: round(p.firmware.hmiSubversion),\n\n    operatingStatus: p.operatingStatus,\n\n    // Register 33067: Rated apparent power.\n    ratedPower: ratedPowerRegister,\n\n    pvW: round(pvW),\n    direction: batW === null ? null : (batW < 0 ? 1 : 0),\n    soc: round(soc),\n    soh: round(p.batterySOH),\n    batteryV: batteryV === null ? null : Math.round(batteryV * 100),\n    batteryVActual: batteryV,\n    batteryCap: round(batteryCap),\n    minSOC: round(p.minSOC),\n    maxSOC: round(p.maxSOC),\n    homeLoadW: round(homeLoadW === null ? null : Math.max(0, homeLoadW)),\n    batteryW: round(batW),\n    gridW: round(gridW === null ? null : -gridW),\n    energyKWh: energyKWh === null ? null : Math.round(energyKWh),\n    energyTenth: energyKWh === null ? null : Math.round(energyKWh * 10),\n    dailyTenth: null\n};\n\n// --------------------------------------------------\n// REMOTE DISPATCH / TIBBER\n// --------------------------------------------------\n\nconst virtualRegisters = flow.get(\"solis_virtual_registers\") || {};\nconst virtualCoils = flow.get(\"solis_virtual_coils\") || {};\n\nconst dispatchRegisters = {};\n\nfor (let address = 44100; address <= 44116; address++) {\n    const raw = virtualRegisters[String(address)];\n\n    dispatchRegisters[address] =\n        raw === undefined || raw === null || raw === \"\"\n            ? null\n            : Number(raw);\n}\n\n// Signed 32-bit Tibber target in units of 10 W.\nconst high = dispatchRegisters[44106];\nconst low = dispatchRegisters[44107];\n\nlet tibberPowerW = null;\nlet tibberPowerValid = false;\n\nif (\n    Number.isInteger(high) &&\n    Number.isInteger(low) &&\n    high >= 0 && high <= 65535 &&\n    low >= 0 && low <= 65535\n) {\n    const unsigned = high * 65536 + low;\n    const signed = unsigned >= 2147483648\n        ? unsigned - 4294967296\n        : unsigned;\n\n    tibberPowerW = signed * 10;\n    tibberPowerValid = true;\n}\n\n// Decode packed mode register 44108.\nconst modeValue = dispatchRegisters[44108];\nlet modeBits = null;\n\nif (\n    Number.isInteger(modeValue) &&\n    modeValue >= 0 &&\n    modeValue <= 65535\n) {\n    modeBits = {\n        raw: modeValue,\n        pv: modeValue & 3,\n        doOutput: (modeValue >> 2) & 3,\n        grid: (modeValue >> 4) & 3,\n        backup: (modeValue >> 6) & 3\n    };\n}\n\nconst dispatchEnabled = dispatchRegisters[44100];\nconst controlMode = dispatchRegisters[44105];\n\np.remoteDispatch = {\n    capability: 0xAA55,\n    capabilityHex: \"0xAA55\",\n    version: 1,\n    status: Number(flow.get(\"solis_dispatch_status\") ?? 0),\n\n    registers: dispatchRegisters,\n    virtualRegisterCount: Object.keys(virtualRegisters).length,\n    virtualCoilCount: Object.keys(virtualCoils).length,\n\n    available: true,\n\n    enabled: dispatchEnabled,\n    controlMode: controlMode,\n    active: dispatchEnabled === 1 && controlMode === 2,\n\n    failsafeMinutes: dispatchRegisters[44101],\n\n    powerTargetHigh: high,\n    powerTargetLow: low,\n    tibberPowerW: tibberPowerW,\n    tibberPowerValid: tibberPowerValid,\n\n    modeValue: modeValue,\n    modeBits: modeBits,\n\n    disableChargeRequest:\n        Number(flow.get(\"solis_disable_charge_request\") ?? 0) === 1 ? 1 : 0\n};\n\n// --------------------------------------------------\n// MODBUS LEESGESCHIEDENIS\n// --------------------------------------------------\n\nlet reqlog = flow.get(\"solis_reqlog\");\n\nif (\n    !reqlog ||\n    typeof reqlog !== \"object\" ||\n    !reqlog.ranges ||\n    typeof reqlog.ranges !== \"object\" ||\n    reqlog.day !== today\n) {\n    reqlog = {\n        since: 0,\n        total: 0,\n        dropped: 0,\n        ranges: {},\n        day: today\n    };\n}\n\nconst REGS = [\n    [33000, 33000],\n    [33001, 33001],\n    [33002, 33002],\n    [33003, 33003],\n    [33004, 33019],\n    [33021, 33021],\n    [33029, 33030],\n    [33057, 33058],\n    [33067, 33067],\n    [33069, 33069],\n    [33121, 33121],\n    [33135, 33135],\n    [33139, 33139],\n    [33140, 33140],\n    [33141, 33141],\n    [33146, 33147],\n    [33149, 33150],\n    [33245, 33245],\n    [33263, 33264],\n    [34351, 34351],\n    [34391, 34392],\n    [34393, 34393],\n    [34502, 34504],\n    [34621, 34622],\n    [35000, 35000],\n    [43010, 43010],\n    [43011, 43011],\n    [43019, 43019],\n    [44100, 44116]\n];\n\nconst reads = {};\n\nfor (const [a, b] of REGS) {\n    let n3 = 0;\n    let n4 = 0;\n    let hit = false;\n    let last = null;\n\n    for (const r of Object.values(reqlog.ranges)) {\n        const start = Number(r.start);\n        const end = Number(r.end);\n\n        if (start <= a && end >= b) {\n            const count = Number(r.count) || 0;\n\n            if (Number(r.fc) === 3) n3 += count;\n            if (Number(r.fc) === 4) n4 += count;\n\n            hit = true;\n\n            if (r.last && (!last || r.last > last)) {\n                last = r.last;\n            }\n        }\n    }\n\n    reads[a === b ? String(a) : `${a}–${b}`] = {\n        n3,\n        n4,\n        hit,\n        last\n    };\n}\n\nconst ranges = Object.values(reqlog.ranges)\n    .map(r => ({\n        fc: Number(r.fc),\n        start: Number(r.start),\n        end: Number(r.end),\n        count: Number(r.count) || 0,\n        last: r.last || null\n    }))\n    .sort((a, b) =>\n        a.fc - b.fc ||\n        a.start - b.start ||\n        a.end - b.end\n    );\n\nfunction timeString(ts) {\n    return ts\n        ? new Date(ts).toLocaleTimeString(\"nl-NL\", {\n            timeZone: \"Europe/Amsterdam\"\n        })\n        : \"\";\n}\n\np.log = {\n    day: today,\n    since: timeString(reqlog.since),\n    total: Number(reqlog.total) || 0,\n    dropped: Number(reqlog.dropped) || 0,\n    uniqueRanges: ranges.length,\n    maxRanges: MAX_LOG_RANGES,\n    ranges,\n    reads\n};\n\n// --------------------------------------------------\n// MODBUS SCHRIJFGESCHIEDENIS\n// --------------------------------------------------\n\nlet writelog = flow.get(\"solis_writelog\");\n\nif (\n    !writelog ||\n    typeof writelog !== \"object\" ||\n    !Array.isArray(writelog.entries) ||\n    writelog.day !== today\n) {\n    writelog = {\n        since: 0,\n        day: today,\n        total: 0,\n        byFunction: {},\n        entries: []\n    };\n}\n\nconst writeEntries = writelog.entries\n    .slice(0, MAX_WRITE_LOG)\n    .map(e => ({\n        timestamp: e.timestamp || null,\n        client: String(e.client || \"Unknown\"),\n        fc: Number(e.fc) || 0,\n        functionName: String(e.functionName || \"Unknown\"),\n        start: e.start == null ? null : Number(e.start),\n        quantity: e.quantity == null ? null : Number(e.quantity),\n        values: Array.isArray(e.values) ? e.values : null,\n        details: e.details ?? null,\n        readStart: e.readStart ?? null,\n        readQuantity: e.readQuantity ?? null,\n        appliedCount: Number(e.appliedCount) || 0,\n        protectedRegisters: Array.isArray(e.protectedRegisters)\n            ? e.protectedRegisters\n            : [],\n        truncated: Boolean(e.truncated),\n        accepted: e.accepted === true,\n        applied: e.applied === true,\n        rejected: e.rejected === true\n    }));\n\np.writeLog = {\n    day: today,\n    since: timeString(writelog.since),\n    total: Number(writelog.total) || 0,\n    byFunction: writelog.byFunction || {},\n    accepted: writeEntries.filter(e => e.accepted).length,\n    applied: writeEntries.filter(e => e.applied).length,\n    protected: writeEntries.filter(e => e.protectedRegisters.length > 0).length,\n    rejected: writeEntries.filter(e => e.rejected).length,\n    entries: writeEntries,\n    maxEntries: MAX_WRITE_LOG,\n    virtualRegisters: Object.keys(virtualRegisters).length,\n    virtualCoils: Object.keys(virtualCoils).length\n};\n\n// --------------------------------------------------\n// OUTPUT\n// --------------------------------------------------\n\nmsg.payload = p;\nreturn msg;\n",
         "outputs": 1,
@@ -948,14 +948,14 @@
         "y": 620,
         "wires": [
             [
-                "334d4b48479ee71e"
+                "d2281ccd75e9e980"
             ]
         ]
     },
     {
-        "id": "8dcaaa9c1c367c93",
+        "id": "3ccbdea16e4e40e6",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "// 2030 = Single-phase LV hybrid // 2050 = Three-phase LV hybrid",
         "func": "// Set Solis inverter type\n// 2030 = Single-phase LV hybrid\n// 2050 = Three-phase LV hybrid\n\nconst value = Number(msg.payload);\n\nif (value !== 2030 && value !== 2050) {\n    node.warn(\"Invalid Solis phase type: \" + msg.payload);\n    return null;\n}\n\nflow.set(\"solis_phase_type\", value);\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: value === 2030\n        ? \"2030 - Single-phase LV\"\n        : \"2050 - Three-phase LV\"\n});\n\nmsg.payload = value;\nreturn msg;",
         "outputs": 0,
@@ -969,9 +969,9 @@
         "wires": []
     },
     {
-        "id": "89c871e54d2406f5",
+        "id": "9a8906e14acb6ad6",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Filter phase type (2030 / 2050)",
         "func": "if (msg.topic !== \"solis_phase_type\") return null;\n\nconst value = Number(msg.payload);\nif (value !== 2030 && value !== 2050) return null;\n\nmsg.payload = value;\nreturn msg;",
         "outputs": 1,
@@ -984,14 +984,14 @@
         "y": 620,
         "wires": [
             [
-                "8dcaaa9c1c367c93"
+                "3ccbdea16e4e40e6"
             ]
         ]
     },
     {
-        "id": "3aaaaf2a5d16d4b8",
+        "id": "9bdac8466c0016ff",
         "type": "victron-input-settings",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/SystemSetup/SystemName",
@@ -1020,14 +1020,14 @@
         "y": 800,
         "wires": [
             [
-                "9751c0f5efaea46d"
+                "eacbff53488dc15c"
             ]
         ]
     },
     {
-        "id": "9751c0f5efaea46d",
+        "id": "eacbff53488dc15c",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag systemname",
         "rules": [
             {
@@ -1047,14 +1047,14 @@
         "y": 800,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "314823ba28bd27a3",
+        "id": "7f0d666bbe1a6c1d",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag MaxSOC",
         "rules": [
             {
@@ -1074,14 +1074,14 @@
         "y": 1700,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "6df7d503ac531461",
+        "id": "a105eb65274a503d",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag MinSOC",
         "rules": [
             {
@@ -1101,14 +1101,14 @@
         "y": 1760,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "96f86a4f78ba50b2",
+        "id": "bcdde66fe62e951e",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "props": [
             {
@@ -1126,14 +1126,14 @@
         "y": 1700,
         "wires": [
             [
-                "314823ba28bd27a3"
+                "7f0d666bbe1a6c1d"
             ]
         ]
     },
     {
-        "id": "157a43a8d81ff3ac",
+        "id": "9e3c0d79a69617a9",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag SOH",
         "rules": [
             {
@@ -1153,14 +1153,14 @@
         "y": 1820,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "61a5bfd02528fb22",
+        "id": "69228eca4f9a47d6",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Dashboard reset",
         "func": "// --------------------------------------------------\n// DASHBOARD RESET - ALLE GESCHIEDENIS WISSEN\n// --------------------------------------------------\n\nif (msg.topic !== \"solis_reset_reqlog\") {\n    return null;\n}\n\n// Accepteer zowel true als numerieke 1\nif (msg.payload !== true && msg.payload !== 1) {\n    return null;\n}\n\nvar now = Date.now();\nvar today = new Date().toISOString().slice(0, 10);\n\n// --------------------------------------------------\n// MODBUS LEESGESCHIEDENIS WISSEN\n// --------------------------------------------------\n\nflow.set(\"solis_reqlog\", {\n    since: now,\n    total: 0,\n    dropped: 0,\n    ranges: {},\n    day: today\n});\n\n// --------------------------------------------------\n// MODBUS SCHRIJFGESCHIEDENIS WISSEN\n// --------------------------------------------------\n\nflow.set(\"solis_writelog\", {\n    since: now,\n    day: today,\n    total: 0,\n    byFunction: {},\n    entries: [],\n    maxEntries: 100\n});\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: \"Alle geschiedenis gewist\"\n});\n\nreturn null;",
         "outputs": 0,
@@ -1174,9 +1174,9 @@
         "wires": []
     },
     {
-        "id": "334d4b48479ee71e",
+        "id": "d2281ccd75e9e980",
         "type": "ui-template",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "group": "64e0dba3f2e54eb8",
         "page": "",
         "ui": "",
@@ -1195,15 +1195,15 @@
         "y": 620,
         "wires": [
             [
-                "89c871e54d2406f5",
-                "61a5bfd02528fb22"
+                "9a8906e14acb6ad6",
+                "69228eca4f9a47d6"
             ]
         ]
     },
     {
-        "id": "92cacf06a4669900",
+        "id": "7cca4f93245418d1",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.battery/512",
         "path": "/Soh",
@@ -1229,14 +1229,14 @@
         "y": 1820,
         "wires": [
             [
-                "157a43a8d81ff3ac"
+                "9e3c0d79a69617a9"
             ]
         ]
     },
     {
-        "id": "1368a1e7a489b091",
+        "id": "9a78af1ee0284353",
         "type": "victron-input-ess",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
@@ -1265,14 +1265,14 @@
         "y": 1760,
         "wires": [
             [
-                "6df7d503ac531461"
+                "a105eb65274a503d"
             ]
         ]
     },
     {
-        "id": "8d6fced1e6f2c2c3",
+        "id": "e812f6e21d0a126a",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Voltage",
@@ -1299,14 +1299,14 @@
         "y": 980,
         "wires": [
             [
-                "8159c2d288eb534a"
+                "cedb0b23d4c2f10c"
             ]
         ]
     },
     {
-        "id": "dd10c355b2498c01",
+        "id": "677ea3b49687af84",
         "type": "victron-input-custom",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Capacity",
@@ -1332,14 +1332,14 @@
         "y": 1040,
         "wires": [
             [
-                "c022159597ad118f"
+                "8994664db0087340"
             ]
         ]
     },
     {
-        "id": "c022159597ad118f",
+        "id": "8994664db0087340",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag batteryCap",
         "rules": [
             {
@@ -1359,14 +1359,14 @@
         "y": 1040,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "8159c2d288eb534a",
+        "id": "cedb0b23d4c2f10c",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag batteryV",
         "rules": [
             {
@@ -1386,14 +1386,14 @@
         "y": 980,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "564f7b035221512d",
+        "id": "544e04f3eb5c2d79",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tick",
         "props": [
             {
@@ -1415,14 +1415,14 @@
         "y": 1060,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "671055fa020d7507",
+        "id": "08b3594dd0f66c0b",
         "type": "victron-output-dess",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 0,
         "service": "com.victronenergy.settings",
         "path": "/Settings/DynamicEss/Mode",
@@ -1464,9 +1464,9 @@
         "wires": []
     },
     {
-        "id": "c97f0444be46bae5",
+        "id": "0886cacb1e93ee06",
         "type": "range",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "minin": "0",
         "maxin": "1",
         "minout": "1",
@@ -1479,14 +1479,14 @@
         "y": 80,
         "wires": [
             [
-                "7e124bb1a8d33fed"
+                "c5e949d1aae06c8f"
             ]
         ]
     },
     {
-        "id": "a0ed4d54172fc52c",
+        "id": "3087e8b5a0852f21",
         "type": "victron-output-ess",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "outputs": 0,
         "service": "com.victronenergy.settings",
         "path": "/Settings/CGwacs/AcPowerSetPoint",
@@ -1523,9 +1523,9 @@
         "wires": []
     },
     {
-        "id": "77fb8fc486ba21be",
+        "id": "25eb6c8b6855c975",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "refresh (1 s)",
         "props": [
             {
@@ -1543,16 +1543,16 @@
         "y": 380,
         "wires": [
             [
-                "9f11675f24e8664b",
-                "498335977e04d3f0",
-                "0660a82ed44e2bab"
+                "3650c00f2d2827a5",
+                "f812434cfa965379",
+                "60ee1d777f3c2b70"
             ]
         ]
     },
     {
-        "id": "9f11675f24e8664b",
+        "id": "3650c00f2d2827a5",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Solis 44108 – Remote Dispatch functie-decoder",
         "func": "\nvar enabled = flow.get(\"solis_victron_control_enabled\") === true;\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\nif (!enabled) {\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Sturing UIT\"\n    });\n    return null;\n}\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\nvar value = Number(registers[\"44108\"] || 0);\n\nvar pv       =  value        & 3;\nvar doOutput = (value >> 2)  & 3;\nvar grid     = (value >> 4)  & 3;\nvar backup   = (value >> 6)  & 3;\n\n// In handmatige modus altijd laden toestaan.\n// In Tibber-modus de 44108-instelling volgen.\nif (!tibberActive) {\n    grid = 1;\n}\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: (tibberActive ? \"Tibber\" : \"Victron\") +\n        \" | 44108: \" + value +\n        \" | PV \" + pv +\n        \" | DO \" + doOutput +\n        \" | Netladen \" + grid +\n        \" | Backup \" + backup\n});\n\nreturn [\n    { topic: \"44108_pv\", payload: pv },\n    { topic: \"44108_do\", payload: doOutput },\n    { topic: \"44108_grid_charge\", payload: grid },\n    { topic: \"44108_backup\", payload: backup }\n];\n",
         "outputs": 4,
@@ -1567,15 +1567,15 @@
             [],
             [],
             [
-                "f86afc8066333942"
+                "08a2a466be670a30"
             ],
             []
         ]
     },
     {
-        "id": "f4043469e6555d8a",
+        "id": "e1af0b4ae4eb26fa",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "SET YOUR default Gridsetpoint Here ",
         "props": [
             {
@@ -1597,14 +1597,14 @@
         "y": 80,
         "wires": [
             [
-                "6eb0056cf9d03be6"
+                "f6484d31bb6db780"
             ]
         ]
     },
     {
-        "id": "de3d4afccede8d86",
+        "id": "d175503a1ac72c04",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "control_enable (ON)",
         "props": [
             {
@@ -1626,14 +1626,14 @@
         "y": 80,
         "wires": [
             [
-                "a54415f620f158b1"
+                "e5a4cae8615e29e7"
             ]
         ]
     },
     {
-        "id": "24e8aeb7110bd9b7",
+        "id": "f38bc0880a33e341",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "control_enable (OFF) ",
         "props": [
             {
@@ -1655,14 +1655,14 @@
         "y": 120,
         "wires": [
             [
-                "a54415f620f158b1"
+                "e5a4cae8615e29e7"
             ]
         ]
     },
     {
-        "id": "ae83ffcb547e3410",
+        "id": "43a99da48ca4067f",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag disableChargeRequest",
         "rules": [
             {
@@ -1682,14 +1682,14 @@
         "y": 400,
         "wires": [
             [
-                "498335977e04d3f0"
+                "f812434cfa965379"
             ]
         ]
     },
     {
-        "id": "f86afc8066333942",
+        "id": "08a2a466be670a30",
         "type": "range",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "minin": "1",
         "maxin": "2",
         "minout": "0",
@@ -1702,14 +1702,14 @@
         "y": 360,
         "wires": [
             [
-                "ae83ffcb547e3410"
+                "43a99da48ca4067f"
             ]
         ]
     },
     {
-        "id": "0891443002cfba6a",
+        "id": "bf5dc418caade1f3",
         "type": "comment",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "below the Modbus control part",
         "info": "**below the Modbus control part**",
         "x": 800,
@@ -1717,9 +1717,9 @@
         "wires": []
     },
     {
-        "id": "fab89d93b78d2f01",
+        "id": "b047d67eb20edd68",
         "type": "delay",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "pauseType": "rate",
         "timeout": "5",
@@ -1737,14 +1737,14 @@
         "y": 140,
         "wires": [
             [
-                "a0ed4d54172fc52c"
+                "3087e8b5a0852f21"
             ]
         ]
     },
     {
-        "id": "a54415f620f158b1",
+        "id": "e5a4cae8615e29e7",
         "type": "victron-virtual-switch",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Modbus ESS Control",
         "outputs": 2,
         "switch_1_type": "1",
@@ -1763,14 +1763,14 @@
         "wires": [
             [],
             [
-                "2755410f676b399f"
+                "cee61e4ca8a93ce2"
             ]
         ]
     },
     {
-        "id": "2755410f676b399f",
+        "id": "cee61e4ca8a93ce2",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag control_enable",
         "rules": [
             {
@@ -1790,14 +1790,14 @@
         "y": 240,
         "wires": [
             [
-                "498335977e04d3f0"
+                "f812434cfa965379"
             ]
         ]
     },
     {
-        "id": "e4f1caee65a1efb5",
+        "id": "43d2c74a989fc9e1",
         "type": "comment",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "below the Modbus server and dashboard",
         "info": "**below the Modbus control part**",
         "x": 600,
@@ -1805,9 +1805,9 @@
         "wires": []
     },
     {
-        "id": "591fbde883d59959",
+        "id": "80d59eedb2a2ded0",
         "type": "comment",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "below the measurepoints and Cache",
         "info": "**below the Modbus control part**",
         "x": 460,
@@ -1815,9 +1815,9 @@
         "wires": []
     },
     {
-        "id": "7e124bb1a8d33fed",
+        "id": "c5e949d1aae06c8f",
         "type": "delay",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "pauseType": "rate",
         "timeout": "5",
@@ -1835,14 +1835,14 @@
         "y": 80,
         "wires": [
             [
-                "671055fa020d7507"
+                "08b3594dd0f66c0b"
             ]
         ]
     },
     {
-        "id": "6eb0056cf9d03be6",
+        "id": "f6484d31bb6db780",
         "type": "victron-virtual-switch",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Modbus ESS setpoint",
         "outputs": 3,
         "switch_1_type": 8,
@@ -1866,14 +1866,14 @@
             [],
             [],
             [
-                "441c15546247b192"
+                "ac9156fb668cc212"
             ]
         ]
     },
     {
-        "id": "441c15546247b192",
+        "id": "ac9156fb668cc212",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag setGridpoint",
         "rules": [
             {
@@ -1893,14 +1893,14 @@
         "y": 160,
         "wires": [
             [
-                "498335977e04d3f0"
+                "f812434cfa965379"
             ]
         ]
     },
     {
-        "id": "498335977e04d3f0",
+        "id": "f812434cfa965379",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tibber Battery Control – Victron ESS",
         "func": "\nvar registers = flow.get(\"solis_virtual_registers\") || {};\nvar now = Date.now();\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nvar KP = 0.60;\nvar KI = 0.015;\n\nvar DEADBAND = 25;\nvar MAX_INTEGRAL = 7000;\nvar MAX_CORRECTION = 12000;\nvar MAX_SETPOINT = 25000;\nvar MAX_STEP = 3000;\nvar MAX_DATA_AGE = 30000;\n\n// --------------------------------------------------\n// CENTRALE BEDIENING\n// --------------------------------------------------\n\nvar enabled = flow.get(\"solis_victron_control_enabled\");\n\nif (enabled === undefined || enabled === null) {\n    enabled = false;\n}\n\nif (msg.topic === \"control_enable\") {\n    var value = Number(msg.payload);\n\n    if (value !== 0 && value !== 1) {\n        node.warn(\"control_enable verwacht 0 of 1\");\n        return null;\n    }\n\n    enabled = value === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// --------------------------------------------------\n// HANDMATIG GRIDSETPOINT\n// --------------------------------------------------\n\nif (msg.topic === \"setGridpoint\") {\n    var manualValue = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === undefined ||\n        msg.payload === \"\" ||\n        !Number.isFinite(manualValue) ||\n        Math.abs(manualValue) > MAX_SETPOINT\n    ) {\n        node.warn(\"Ongeldig setGridpoint\");\n        return null;\n    }\n\n    flow.set(\"solis_manual_gridpoint\", manualValue);\n}\n\nvar manualTarget = flow.get(\"solis_manual_gridpoint\");\n\nif (\n    manualTarget === undefined ||\n    manualTarget === null ||\n    !Number.isFinite(Number(manualTarget))\n) {\n    manualTarget = 200;\n    flow.set(\"solis_manual_gridpoint\", manualTarget);\n}\n\nmanualTarget = Number(manualTarget);\n\n// --------------------------------------------------\n// UITGANG 4: OPSLAG CONTROL + MANUEEL SETPOINT\n// --------------------------------------------------\n\nfunction makeState() {\n    return {\n        topic: \"control_state\",\n        payload: (enabled ? \"1\" : \"0\") + \",\" + manualTarget\n    };\n}\n\n// --------------------------------------------------\n// DISABLE CHARGE-VERZOEK\n// --------------------------------------------------\n\nif (msg.topic === \"disableChargeRequest\") {\n    var disableRequest = Number(msg.payload);\n\n    if (disableRequest !== 0 && disableRequest !== 1) {\n        node.warn(\"disableChargeRequest verwacht 0 of 1\");\n        return null;\n    }\n\n    flow.set(\"solis_disable_charge_request\", disableRequest);\n\n    if (!enabled) {\n        return [\n            null,\n            null,\n            null,\n            makeState()\n        ];\n    }\n}\n\n// --------------------------------------------------\n// TIBBER BRONKEUZE\n// --------------------------------------------------\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\n// --------------------------------------------------\n// REGELING UIT\n// --------------------------------------------------\n\nif (!enabled) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", null);\n    flow.set(\"solis_battery_pi_source\", null);\n    flow.set(\"solis_battery_pi_time\", 0);\n    flow.set(\"solis_battery_pi_last_output\", null);\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"OFF | Handmatig grid \" + manualTarget + \" W\"\n    });\n\n    return [\n        { topic: \"DESS Mode\", payload: 0 },\n        { topic: \"AC Power Setpoint\", payload: manualTarget },\n        { topic: \"DisableCharge\", payload: 0 },\n        makeState()\n    ];\n}\n\n// --------------------------------------------------\n// HANDMATIGE MODUS\n// --------------------------------------------------\n\nif (!tibberActive) {\n\n    flow.set(\"solis_battery_pi_integral\", 0);\n    flow.set(\"solis_battery_pi_target\", null);\n    flow.set(\"solis_battery_pi_source\", \"Handmatig\");\n    flow.set(\"solis_battery_pi_time\", now);\n    flow.set(\"solis_battery_pi_last_output\", manualTarget);\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Handmatig | Grid \" + manualTarget + \" W\"\n    });\n\n    return [\n        { topic: \"DESS Mode\", payload: 0 },\n        { topic: \"AC Power Setpoint\", payload: manualTarget },\n        { topic: \"DisableCharge\", payload: 0 },\n        makeState()\n    ];\n}\n\n// --------------------------------------------------\n// TIBBER SETPOINT DECODER\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Ongeldige Tibber-vermogensregisters\");\n\n    return [\n        null,\n        null,\n        null,\n        makeState()\n    ];\n}\n\nvar unsignedPower = highWord * 65536 + lowWord;\n\nvar signedPower = unsignedPower >= 2147483648\n    ? unsignedPower - 4294967296\n    : unsignedPower;\n\nvar targetBatteryW = signedPower * 10;\n\ntargetBatteryW = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, targetBatteryW)\n);\n\nvar tibberRequestW = targetBatteryW;\n\n// --------------------------------------------------\n// DISABLE CHARGE\n// --------------------------------------------------\n\nvar disableCharge = Number(\n    flow.get(\"solis_disable_charge_request\") || 0\n);\n\nif (disableCharge !== 0 && disableCharge !== 1) {\n    disableCharge = 0;\n}\n\n// --------------------------------------------------\n// PV EN HUISVERBRUIK\n// --------------------------------------------------\n\nvar pvW = Number(flow.get(\"solis_pvW\"));\nvar pvTs = Number(flow.get(\"solis_ts_pvW\") || 0);\n\nvar homeW = Number(flow.get(\"solis_homeLoadW\"));\nvar homeTs = Number(flow.get(\"solis_ts_homeLoadW\") || 0);\n\nvar pvAge = now - pvTs;\nvar homeAge = now - homeTs;\n\nvar pvValid =\n    Number.isFinite(pvW) &&\n    pvTs > 0 &&\n    pvAge >= 0 &&\n    pvAge <= MAX_DATA_AGE;\n\nvar homeValid =\n    Number.isFinite(homeW) &&\n    homeTs > 0 &&\n    homeAge >= 0 &&\n    homeAge <= MAX_DATA_AGE;\n\nif (!pvValid || !homeValid) {\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Tibber wacht op actuele PV- en huisdata\"\n    });\n\n    return [\n        null,\n        null,\n        null,\n        makeState()\n    ];\n}\n\n// --------------------------------------------------\n// PV-OVERSCHOT\n// --------------------------------------------------\n\nvar pvSurplusW = Math.max(0, pvW - homeW);\n\nif (disableCharge === 1 && targetBatteryW > 0) {\n    targetBatteryW = Math.min(targetBatteryW, pvSurplusW);\n}\n\n// --------------------------------------------------\n// BATTERIJFEEDBACK\n// --------------------------------------------------\n\nvar actualBatteryW = Number(flow.get(\"solis_batteryW\"));\nvar batteryTimestamp = Number(flow.get(\"solis_ts_batteryW\") || 0);\nvar batteryAge = now - batteryTimestamp;\n\nvar batteryValid =\n    Number.isFinite(actualBatteryW) &&\n    batteryTimestamp > 0 &&\n    batteryAge >= 0 &&\n    batteryAge <= MAX_DATA_AGE;\n\n// --------------------------------------------------\n// PI-STATUS\n// --------------------------------------------------\n\nvar integral = Number(\n    flow.get(\"solis_battery_pi_integral\") || 0\n);\n\nvar previousTarget = flow.get(\"solis_battery_pi_target\");\nvar previousSource = flow.get(\"solis_battery_pi_source\");\n\nvar previousTime = Number(\n    flow.get(\"solis_battery_pi_time\") || 0\n);\n\nvar lastOutput = flow.get(\"solis_battery_pi_last_output\");\n\n// --------------------------------------------------\n// RESET BIJ NIEUW DOEL\n// --------------------------------------------------\n\nif (\n    previousTarget !== targetBatteryW ||\n    previousSource !== \"Tibber\"\n) {\n    integral = 0;\n    previousTime = now;\n    lastOutput = null;\n}\n\n// --------------------------------------------------\n// PI-REGELING OP ACCUVERMOGEN\n// --------------------------------------------------\n\nvar correctedBatteryW = targetBatteryW;\nvar errorW = 0;\nvar proportional = 0;\n\nif (batteryValid) {\n\n    errorW = targetBatteryW - actualBatteryW;\n\n    if (Math.abs(errorW) < DEADBAND) {\n        errorW = 0;\n    }\n\n    var dt = previousTime > 0\n        ? (now - previousTime) / 1000\n        : 10;\n\n    dt = Math.max(0, Math.min(15, dt));\n\n    proportional = KP * errorW;\n\n    var candidateIntegral =\n        integral + KI * errorW * dt;\n\n    candidateIntegral = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, candidateIntegral)\n    );\n\n    var candidateCorrection =\n        proportional + candidateIntegral;\n\n    if (\n        Math.abs(candidateCorrection) < MAX_CORRECTION ||\n        (candidateCorrection > MAX_CORRECTION && errorW < 0) ||\n        (candidateCorrection < -MAX_CORRECTION && errorW > 0)\n    ) {\n        integral = candidateIntegral;\n    }\n\n    var correction = proportional + integral;\n\n    correction = Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, correction)\n    );\n\n    correctedBatteryW = targetBatteryW + correction;\n}\n\n// --------------------------------------------------\n// ABSOLUTE BEGRENZING ACCUVERMOGEN\n// --------------------------------------------------\n\ncorrectedBatteryW = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, correctedBatteryW)\n);\n\n// --------------------------------------------------\n// EXTRA BEVEILIGING DISABLE CHARGE\n// --------------------------------------------------\n\nvar chargeLimited =\n    disableCharge === 1 &&\n    tibberRequestW > 0;\n\nif (chargeLimited) {\n\n    var unclampedBatteryW = correctedBatteryW;\n\n    correctedBatteryW = Math.max(\n        0,\n        Math.min(pvSurplusW, correctedBatteryW)\n    );\n\n    if (correctedBatteryW !== unclampedBatteryW) {\n        integral = 0;\n    }\n}\n\n// --------------------------------------------------\n// AFRONDEN\n// --------------------------------------------------\n\ncorrectedBatteryW = Math.round(correctedBatteryW);\n\n// --------------------------------------------------\n// OMREKENEN NAAR VICTRON GRIDSETPOINT\n// --------------------------------------------------\n\nvar desiredGridSetpoint =\n    homeW - pvW + correctedBatteryW;\n\ndesiredGridSetpoint = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, desiredGridSetpoint)\n);\n\n// --------------------------------------------------\n// MAXIMALE SETPOINTVERANDERING\n// --------------------------------------------------\n\nif (\n    lastOutput !== null &&\n    lastOutput !== undefined &&\n    Number.isFinite(Number(lastOutput))\n) {\n    var difference =\n        desiredGridSetpoint - Number(lastOutput);\n\n    difference = Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, difference)\n    );\n\n    desiredGridSetpoint = Number(lastOutput) + difference;\n}\n\ndesiredGridSetpoint = Math.round(desiredGridSetpoint);\n\n// --------------------------------------------------\n// STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_battery_pi_integral\", integral);\nflow.set(\"solis_battery_pi_target\", targetBatteryW);\nflow.set(\"solis_battery_pi_source\", \"Tibber\");\nflow.set(\"solis_battery_pi_time\", now);\nflow.set(\"solis_battery_pi_last_output\", desiredGridSetpoint);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nvar msg1 = {\n    topic: \"DESS Mode\",\n    payload: 1\n};\n\nvar msg2 = {\n    topic: \"AC Power Setpoint\",\n    payload: desiredGridSetpoint\n};\n\nvar msg3 = {\n    topic: \"DisableCharge\",\n    payload: disableCharge\n};\n\nvar msg4 = makeState();\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: batteryValid ? \"green\" : \"yellow\",\n    shape: batteryValid ? \"dot\" : \"ring\",\n    text:\n        \"Tibber\" +\n        \" | Tibber-vraag \" + Math.round(tibberRequestW) + \" W\" +\n        \" | Accu-doel \" + Math.round(targetBatteryW) + \" W\" +\n        \" | accu \" +\n        (batteryValid ? Math.round(actualBatteryW) + \" W\" : \"GEEN FEEDBACK\") +\n        \" | PV \" + Math.round(pvW) + \" W\" +\n        \" | PV-overschot \" + Math.round(pvSurplusW) + \" W\" +\n        \" | grid \" + desiredGridSetpoint + \" W\" +\n        \" | DisableCharge \" + disableCharge\n});\n\nreturn [msg1, msg2, msg3, msg4];\n",
         "outputs": 4,
@@ -1913,21 +1913,21 @@
         "y": 260,
         "wires": [
             [
-                "c97f0444be46bae5"
+                "0886cacb1e93ee06"
             ],
             [
-                "fab89d93b78d2f01"
+                "b047d67eb20edd68"
             ],
             [],
             [
-                "810eb7cc2318b14e"
+                "ed13b88cab8d86df"
             ]
         ]
     },
     {
-        "id": "33a37da39971ee02",
+        "id": "fa5506b28fb64ad7",
         "type": "comment",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "readme about Disable Charge",
         "info": "### DisableCharge – Preventing Battery Charging from the Grid\n\nWhen `DisableCharge = 1`, battery charging is limited to the available excess solar power (PV surplus). The battery can still charge from solar energy, but not from the electricity grid.\n\n**Example:**\n\n- Solar production: 2000 W.\n- Household consumption: 800 W.\n- Tibber requests: 3000 W battery charging.\n- DisableCharge: 1.\n\nThe available PV surplus is:\n\n`2000 W - 800 W = 1200 W`\n\nThe controller therefore limits battery charging to a maximum of **1200 W**. The remaining 1800 W requested by Tibber will not be supplied by the electricity grid.\n\n**Important:**\n- `DisableCharge = 1`: Battery charging is limited to the available PV surplus.\n- Charging from solar energy remains allowed.\n- Battery discharging remains fully allowed, even when DisableCharge is active.\n- `DisableCharge = 0`: Normal Tibber control applies, including charging from the electricity grid.\n\nIn short, DisableCharge does not block battery discharging. It only prevents the battery from charging using electricity from the grid.\n\nIf there is no PV surplus and DisableCharge is active, household consumption will be supplied by the grid.",
         "x": 1200,
@@ -1935,9 +1935,9 @@
         "wires": []
     },
     {
-        "id": "0660a82ed44e2bab",
+        "id": "60ee1d777f3c2b70",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tibber Status",
         "func": "\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\n// --------------------------------------------------\n// TIBBER VERMOGENSVRAAG 44106 + 44107\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Ongeldige data 44106/44107\"\n    });\n    return null;\n}\n\nvar unsignedPower = highWord * 65536 + lowWord;\n\nvar signedPower = unsignedPower >= 2147483648\n    ? unsignedPower - 4294967296\n    : unsignedPower;\n\nvar tibberW = signedPower * 10;\n\n// --------------------------------------------------\n// REGISTER 44108\n// --------------------------------------------------\n\nvar value = Number(registers[\"44108\"]);\n\nif (!Number.isInteger(value) || value < 0 || value > 65535) {\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Ongeldige data 44108\"\n    });\n    return null;\n}\n\nvar pv       =  value        & 3;\nvar doOutput = (value >> 2)  & 3;\nvar grid     = (value >> 4)  & 3;\nvar backup   = (value >> 6)  & 3;\n\n// --------------------------------------------------\n// NODE STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text:\n        \"Tibber vraag \" + tibberW + \" W\" +\n        \" | PV \" + pv +\n        \" | DO \" + doOutput +\n        \" | Netladen \" + grid +\n        \" | Backup \" + backup\n});\n\nreturn null;\n",
         "outputs": 0,
@@ -1951,9 +1951,9 @@
         "wires": []
     },
     {
-        "id": "1144a8c04563f97c",
+        "id": "b098336b01820bde",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "/bin/sh -c 'printf \"%s\" \"$1\" > /data/home/nodered/.node-red/control_state.txt' -- ",
         "addpay": "payload",
         "append": "",
@@ -1971,9 +1971,9 @@
         ]
     },
     {
-        "id": "f57d3dca8fe4778b",
+        "id": "d6940985bb71efac",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "cat /data/home/nodered/.node-red/control_state.txt",
         "addpay": "",
         "append": "",
@@ -1986,16 +1986,16 @@
         "y": 300,
         "wires": [
             [
-                "ea6e4bc839feedd5"
+                "5efc2d50b3fbc9a5"
             ],
             [],
             []
         ]
     },
     {
-        "id": "ea6e4bc839feedd5",
+        "id": "5efc2d50b3fbc9a5",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "decode last status from file",
         "func": "\nvar parts = String(msg.payload).trim().split(\",\");\n\nvar enabled = Number(parts[0]);\nvar gridSetpoint = Number(parts[1]);\n\nif (\n    parts.length !== 2 ||\n    (enabled !== 0 && enabled !== 1) ||\n    !Number.isFinite(gridSetpoint) ||\n    Math.abs(gridSetpoint) > 25000\n) {\n    node.warn(\"Ongeldig control_state.txt: \" + msg.payload);\n\n    enabled = 0;\n    gridSetpoint = 0;\n}\n\n// Flow-context herstellen\nflow.set(\"solis_victron_control_enabled\", enabled === 1);\nflow.set(\"solis_manual_gridpoint\", gridSetpoint);\nflow.set(\"solis_saved_grid_setpoint\", gridSetpoint);\n\n// Node-status\nnode.status({\n    fill: enabled === 1 ? \"green\" : \"grey\",\n    shape: \"dot\",\n    text: (enabled === 1 ? \"Control ENABLED\" : \"Control DISABLED\") +\n        \" | Grid \" + gridSetpoint + \" W\"\n});\n\n// Twee uitgangen\nreturn [\n    {\n        topic: \"control_enable\",\n        payload: enabled\n    },\n    {\n        topic: \"setGridpoint\",\n        payload: gridSetpoint\n    }\n];\n",
         "outputs": 2,
@@ -2008,17 +2008,17 @@
         "y": 300,
         "wires": [
             [
-                "2cfb196b73a4a2f5"
+                "5715a42617aed199"
             ],
             [
-                "a4df14cba427f5e0"
+                "b345ac604d32177b"
             ]
         ]
     },
     {
-        "id": "2cfb196b73a4a2f5",
+        "id": "5715a42617aed199",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2031,14 +2031,14 @@
         "y": 240,
         "wires": [
             [
-                "a54415f620f158b1"
+                "e5a4cae8615e29e7"
             ]
         ]
     },
     {
-        "id": "7cc311e186d2f5c6",
+        "id": "c30312b99cd9d4af",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "get last status",
         "props": [
             {
@@ -2056,14 +2056,14 @@
         "y": 240,
         "wires": [
             [
-                "f57d3dca8fe4778b"
+                "d6940985bb71efac"
             ]
         ]
     },
     {
-        "id": "a4df14cba427f5e0",
+        "id": "b345ac604d32177b",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2076,14 +2076,14 @@
         "y": 240,
         "wires": [
             [
-                "6eb0056cf9d03be6"
+                "f6484d31bb6db780"
             ]
         ]
     },
     {
-        "id": "810eb7cc2318b14e",
+        "id": "ed13b88cab8d86df",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2096,14 +2096,14 @@
         "y": 260,
         "wires": [
             [
-                "524b46732624c3e3"
+                "c8e9c58f6bd04154"
             ]
         ]
     },
     {
-        "id": "6a292c222ded99fc",
+        "id": "347d74404af21cec",
         "type": "comment",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Control Status is stored in file",
         "info": "/data/home/nodered/.node-red/control_state.txt",
         "x": 1620,
@@ -2111,9 +2111,9 @@
         "wires": []
     },
     {
-        "id": "9bd927abfa273448",
+        "id": "b56a23170bc6b896",
         "type": "change",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Tag RatedPower",
         "rules": [
             {
@@ -2133,14 +2133,14 @@
         "y": 1900,
         "wires": [
             [
-                "4f7d06ce72b3eac4"
+                "bd5ae74055b7adeb"
             ]
         ]
     },
     {
-        "id": "84423764f4ae7c25",
+        "id": "bae65402e5aca4e9",
         "type": "victron-virtual-switch",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "Modbus Charge/Discharge power",
         "outputs": 3,
         "switch_1_type": 8,
@@ -2164,15 +2164,15 @@
             [],
             [],
             [
-                "9bd927abfa273448",
-                "64bf214c16f9d911"
+                "b56a23170bc6b896",
+                "becd732fece23662"
             ]
         ]
     },
     {
-        "id": "cc52edf7bed52bbd",
+        "id": "23754df0df0a8321",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "/bin/sh -c 'printf \"%s\" \"$1\" > /data/home/nodered/.node-red/ratedpower_state.txt' -- ",
         "addpay": "payload",
         "append": "",
@@ -2181,7 +2181,7 @@
         "winHide": false,
         "oldrc": false,
         "name": "Store last status",
-        "x": 880,
+        "x": 1040,
         "y": 1980,
         "wires": [
             [],
@@ -2190,9 +2190,9 @@
         ]
     },
     {
-        "id": "b817a87a2854c011",
+        "id": "27f7f02ef0f67ad5",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2205,14 +2205,14 @@
         "y": 1980,
         "wires": [
             [
-                "cc52edf7bed52bbd"
+                "962bded528c59227"
             ]
         ]
     },
     {
-        "id": "16fcc34ca052a630",
+        "id": "f5155af177309f9b",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "cat /data/home/nodered/.node-red/ratedpower_state.txt",
         "addpay": "",
         "append": "",
@@ -2225,16 +2225,16 @@
         "y": 2080,
         "wires": [
             [
-                "330f48be11ad1020"
+                "9f52e512a688b326"
             ],
             [],
             []
         ]
     },
     {
-        "id": "330f48be11ad1020",
+        "id": "9f52e512a688b326",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "decode last status from file",
         "func": "var ratedPower = Number(String(msg.payload).trim());\n\nif (\n    msg.payload === null ||\n    msg.payload === undefined ||\n    String(msg.payload).trim() === \"\" ||\n    !Number.isFinite(ratedPower) ||\n    ratedPower < 0 ||\n    ratedPower > 655350\n) {\n    node.warn(\"Ongeldige RatedPower: \" + msg.payload);\n    return null;\n}\n\n// Status\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: \"RatedPower \" + ratedPower.toLocaleString(\"nl-NL\") + \" W\"\n});\n\n// Doorsturen naar cachefunctie\nreturn {\n    topic: \"RatedPower\",\n    payload: ratedPower\n};",
         "outputs": 1,
@@ -2247,14 +2247,14 @@
         "y": 2080,
         "wires": [
             [
-                "0073ff3be1d2fe46"
+                "bc2ac9422d90f8c6"
             ]
         ]
     },
     {
-        "id": "0073ff3be1d2fe46",
+        "id": "bc2ac9422d90f8c6",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2267,14 +2267,14 @@
         "y": 2080,
         "wires": [
             [
-                "ca056a0388ea326e"
+                "8774d16e2fa835b3"
             ]
         ]
     },
     {
-        "id": "bd4edb3226455eaf",
+        "id": "9f1391b0a8b495bd",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "get last status",
         "props": [
             {
@@ -2284,7 +2284,7 @@
         "repeat": "",
         "crontab": "",
         "once": true,
-        "onceDelay": "5",
+        "onceDelay": "1",
         "topic": "",
         "payload": "",
         "payloadType": "date",
@@ -2292,14 +2292,14 @@
         "y": 2080,
         "wires": [
             [
-                "16fcc34ca052a630"
+                "f5155af177309f9b"
             ]
         ]
     },
     {
-        "id": "ca056a0388ea326e",
+        "id": "8774d16e2fa835b3",
         "type": "range",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "minin": "3000",
         "maxin": "60000",
         "minout": "3000",
@@ -2312,14 +2312,14 @@
         "y": 2000,
         "wires": [
             [
-                "84423764f4ae7c25"
+                "bae65402e5aca4e9"
             ]
         ]
     },
     {
-        "id": "524b46732624c3e3",
+        "id": "c8e9c58f6bd04154",
         "type": "delay",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "pauseType": "delay",
         "timeout": "30",
@@ -2337,14 +2337,14 @@
         "y": 260,
         "wires": [
             [
-                "1144a8c04563f97c"
+                "b098336b01820bde"
             ]
         ]
     },
     {
-        "id": "64bf214c16f9d911",
+        "id": "becd732fece23662",
         "type": "range",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "minin": "3000",
         "maxin": "60000",
         "minout": "3000",
@@ -2357,16 +2357,15 @@
         "y": 1980,
         "wires": [
             [
-                "b817a87a2854c011"
+                "27f7f02ef0f67ad5"
             ]
         ]
     },
     {
-        "id": "dcd8f419adab3970",
+        "id": "3094c20ba27bfab8",
         "type": "victron-virtual-switch",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "1 or 3 Phase system",
-        "client": "victron-client-id",
         "outputs": 2,
         "switch_1_type": 6,
         "switch_1_initial": 0,
@@ -2384,15 +2383,15 @@
         "wires": [
             [],
             [
-                "1750a2e353f257d8",
-                "559db82ab0decda5"
+                "96890333bc3d75c3",
+                "f111fd3cfe7903f9"
             ]
         ]
     },
     {
-        "id": "1750a2e353f257d8",
+        "id": "96890333bc3d75c3",
         "type": "range",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "minin": "1",
         "maxin": "0",
         "minout": "2030",
@@ -2405,14 +2404,14 @@
         "y": 560,
         "wires": [
             [
-                "8dcaaa9c1c367c93"
+                "3ccbdea16e4e40e6"
             ]
         ]
     },
     {
-        "id": "512d544298217430",
+        "id": "44797b3a48d5fef8",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "/bin/sh -c 'printf \"%s\" \"$1\" > /data/home/nodered/.node-red/system_type.txt' -- ",
         "addpay": "payload",
         "append": "",
@@ -2421,7 +2420,7 @@
         "winHide": false,
         "oldrc": false,
         "name": "Store last status",
-        "x": 1980,
+        "x": 2140,
         "y": 620,
         "wires": [
             [],
@@ -2430,9 +2429,9 @@
         ]
     },
     {
-        "id": "559db82ab0decda5",
+        "id": "f111fd3cfe7903f9",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2445,14 +2444,14 @@
         "y": 620,
         "wires": [
             [
-                "512d544298217430"
+                "c0ec3fe84ac61f5f"
             ]
         ]
     },
     {
-        "id": "9754f8914686f1b3",
+        "id": "e4195bc55fc44b06",
         "type": "exec",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "command": "cat /data/home/nodered/.node-red/system_type.txt",
         "addpay": "",
         "append": "",
@@ -2465,16 +2464,16 @@
         "y": 680,
         "wires": [
             [
-                "faa3899bc96ea30d"
+                "4b067bc005272ed2"
             ],
             [],
             []
         ]
     },
     {
-        "id": "faa3899bc96ea30d",
+        "id": "4b067bc005272ed2",
         "type": "function",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "decode last status from file",
         "func": "var system_type = Number(String(msg.payload).trim());\n\nif (\n    msg.payload === null ||\n    msg.payload === undefined ||\n    String(msg.payload).trim() === \"\" ||\n    !Number.isFinite(system_type) ||\n    system_type < 0 ||\n    system_type > 1\n) {\n    node.warn(\"Ongeldig system type: \" + msg.payload);\n    return null;\n}\n\n// Status\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: \"System Type \" + system_type.toLocaleString(\"nl-NL\")\n});\n\n// Doorsturen naar cachefunctie\nreturn {\n    topic: \"system_type\",\n    payload: system_type\n};",
         "outputs": 1,
@@ -2487,14 +2486,14 @@
         "y": 680,
         "wires": [
             [
-                "d3c5c90112fb7497"
+                "c82e60eacc299997"
             ]
         ]
     },
     {
-        "id": "d3c5c90112fb7497",
+        "id": "c82e60eacc299997",
         "type": "rbe",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "",
         "func": "rbe",
         "gap": "",
@@ -2507,14 +2506,14 @@
         "y": 660,
         "wires": [
             [
-                "dcd8f419adab3970"
+                "3094c20ba27bfab8"
             ]
         ]
     },
     {
-        "id": "b0f3fdafa2d5996e",
+        "id": "018832041ac45757",
         "type": "inject",
-        "z": "5d7f6403b551d594",
+        "z": "dc02d1e68f3b2829",
         "name": "get last status",
         "props": [
             {
@@ -2524,7 +2523,7 @@
         "repeat": "",
         "crontab": "",
         "once": true,
-        "onceDelay": "5",
+        "onceDelay": "1",
         "topic": "",
         "payload": "",
         "payloadType": "date",
@@ -2532,7 +2531,57 @@
         "y": 680,
         "wires": [
             [
-                "9754f8914686f1b3"
+                "e4195bc55fc44b06"
+            ]
+        ]
+    },
+    {
+        "id": "962bded528c59227",
+        "type": "delay",
+        "z": "dc02d1e68f3b2829",
+        "name": "",
+        "pauseType": "delay",
+        "timeout": "30",
+        "timeoutUnits": "seconds",
+        "rate": "1",
+        "nbRateUnits": "1",
+        "rateUnits": "second",
+        "randomFirst": "1",
+        "randomLast": "5",
+        "randomUnits": "seconds",
+        "drop": false,
+        "allowrate": false,
+        "outputs": 1,
+        "x": 820,
+        "y": 1980,
+        "wires": [
+            [
+                "23754df0df0a8321"
+            ]
+        ]
+    },
+    {
+        "id": "c0ec3fe84ac61f5f",
+        "type": "delay",
+        "z": "dc02d1e68f3b2829",
+        "name": "",
+        "pauseType": "delay",
+        "timeout": "30",
+        "timeoutUnits": "seconds",
+        "rate": "1",
+        "nbRateUnits": "1",
+        "rateUnits": "second",
+        "randomFirst": "1",
+        "randomLast": "5",
+        "randomUnits": "seconds",
+        "drop": false,
+        "allowrate": false,
+        "outputs": 1,
+        "x": 1960,
+        "y": 620,
+        "wires": [
+            [
+                "44797b3a48d5fef8"
             ]
         ]
     },
@@ -2542,29 +2591,52 @@
         "name": "Live energiemetingen",
         "page": "2e6ece1f852a44d3",
         "width": "12",
-        "height": "1",
+        "height": "23",
         "order": 1,
         "showTitle": true,
         "className": "",
         "visible": "true",
-        "disabled": "false"
+        "disabled": "false",
+        "groupType": "default"
     },
     {
         "id": "2e6ece1f852a44d3",
         "type": "ui-page",
         "name": "Solis Proxy",
-        "ui": "d16d8544b005ac0f",
+        "ui": "4e440a7723dbe37d",
         "path": "/proxy",
         "icon": "mdi-transmission-tower",
         "layout": "grid",
         "theme": "df06ebdfc3504472",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 3
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 9
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
         "order": 2,
         "className": "",
-        "visible": "true",
+        "visible": true,
         "disabled": false
     },
     {
-        "id": "d16d8544b005ac0f",
+        "id": "4e440a7723dbe37d",
         "type": "ui-base",
         "name": "My Dashboard",
         "path": "/dashboard",
@@ -2598,16 +2670,17 @@
             "pagePadding": "16px",
             "groupGap": "16px",
             "groupBorderRadius": "12px",
-            "widgetGap": "12px"
+            "widgetGap": "12px",
+            "density": "default"
         }
     },
     {
-        "id": "8ec05faabeea18dc",
+        "id": "b979c1ebc08f06e1",
         "type": "global-config",
         "env": [],
         "modules": {
-            "@victronenergy/node-red-contrib-victron": "1.7.32",
-            "@flowfuse/node-red-dashboard": "1.32.0"
+            "@victronenergy/node-red-contrib-victron": "1.7.29",
+            "@flowfuse/node-red-dashboard": "1.30.2"
         }
     }
 ]
