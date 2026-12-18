@@ -1545,7 +1545,8 @@
             [
                 "e74947869411a9e5",
                 "22c3a265bd33c448",
-                "b549b6b518bc0f7f"
+                "b549b6b518bc0f7f",
+                "5182b67d9d678d70"
             ]
         ]
     },
@@ -1554,7 +1555,7 @@
         "type": "function",
         "z": "70a14dcf17e0fb39",
         "name": "Solis 44108 – Remote Dispatch functie-decoder",
-        "func": "\nvar enabled = flow.get(\"solis_victron_control_enabled\") === true;\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\nif (!enabled) {\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Sturing UIT\"\n    });\n    return null;\n}\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\nvar value = Number(registers[\"44108\"] || 0);\n\nvar pv       =  value        & 3;\nvar doOutput = (value >> 2)  & 3;\nvar grid     = (value >> 4)  & 3;\nvar backup   = (value >> 6)  & 3;\n\n// In handmatige modus altijd laden toestaan.\n// In Tibber-modus de 44108-instelling volgen.\nif (!tibberActive) {\n    grid = 1;\n}\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: (tibberActive ? \"Tibber\" : \"Victron\") +\n        \" | 44108: \" + value +\n        \" | PV \" + pv +\n        \" | DO \" + doOutput +\n        \" | Netladen \" + grid +\n        \" | Backup \" + backup\n});\n\nreturn [\n    { topic: \"44108_pv\", payload: pv },\n    { topic: \"44108_do\", payload: doOutput },\n    { topic: \"44108_grid_charge\", payload: grid },\n    { topic: \"44108_backup\", payload: backup }\n];\n",
+        "func": "\nvar enabled = flow.get(\"solis_victron_control_enabled\") === true;\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\n// --------------------------------------------------\n// STURING UIT\n// --------------------------------------------------\n\nif (!enabled) {\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Sturing UIT\"\n    });\n    return null;\n}\n\n// --------------------------------------------------\n// TIBBER STATUS\n// --------------------------------------------------\n\nvar dispatchEnabled = Number(registers[\"44100\"] || 0);\nvar controlMode = Number(registers[\"44105\"] || 0);\n\nvar tibberActive =\n    dispatchEnabled === 1 &&\n    controlMode === 2;\n\n// --------------------------------------------------\n// REGISTER 44108 DECODER\n// --------------------------------------------------\n\nvar value = Number(registers[\"44108\"] || 0);\n\nvar pv       =  value        & 3;\nvar doOutput = (value >> 2)  & 3;\nvar grid     = (value >> 4)  & 3;\nvar backup   = (value >> 6)  & 3;\n\n// --------------------------------------------------\n// NETLADEN\n// --------------------------------------------------\n\n// In handmatige modus altijd laden toestaan.\n// In Tibber-modus de 44108-instelling volgen.\n\nif (!tibberActive) {\n    grid = 1;\n}\n\n// --------------------------------------------------\n// NETLAADSTATUS OPSLAAN IN FLOW-CONTEXT\n// --------------------------------------------------\n\nflow.set(\"44108_grid_charge\", grid);\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: (tibberActive ? \"Tibber\" : \"Victron\") +\n        \" | 44108: \" + value +\n        \" | PV \" + pv +\n        \" | DO \" + doOutput +\n        \" | Netladen \" + grid +\n        \" | Backup \" + backup\n});\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nreturn [\n    { topic: \"44108_pv\", payload: pv },\n    { topic: \"44108_do\", payload: doOutput },\n    { topic: \"44108_grid_charge\", payload: grid },\n    { topic: \"44108_backup\", payload: backup }\n];\n",
         "outputs": 4,
         "timeout": 0,
         "noerr": 0,
@@ -1562,7 +1563,7 @@
         "finalize": "",
         "libs": [],
         "x": 620,
-        "y": 400,
+        "y": 360,
         "wires": [
             [],
             [],
@@ -1747,10 +1748,10 @@
         "z": "70a14dcf17e0fb39",
         "name": "Modbus ESS Control",
         "outputs": 2,
-        "switch_1_type": "1",
+        "switch_1_type": 1,
         "switch_1_initial": 0,
         "switch_1_label": "",
-        "switch_1_customname": "ESS Control",
+        "switch_1_customname": "1. Modbus ESS Control",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -1852,7 +1853,7 @@
         "switch_1_label": "",
         "switch_1_unit": "Watt",
         "switch_1_step": 50,
-        "switch_1_customname": "default Grid Setpoint in DESS mode (W)",
+        "switch_1_customname": "2. default Grid Setpoint in DESS mode (W)",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -2143,14 +2144,14 @@
         "z": "70a14dcf17e0fb39",
         "name": "Modbus Charge/Discharge power",
         "outputs": 3,
-        "switch_1_type": 8,
+        "switch_1_type": "8",
         "switch_1_min": "3000",
         "switch_1_max": "60000",
         "switch_1_initial": 0,
         "switch_1_label": "",
         "switch_1_unit": "Watt",
         "switch_1_step": 500,
-        "switch_1_customname": "Modbus MAX Charge/Discharge power",
+        "switch_1_customname": "4. Modbus Battery Charge/Discharge power",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -2370,7 +2371,7 @@
         "switch_1_type": 6,
         "switch_1_initial": 0,
         "switch_1_label": "[\"3 Phase\",\"1 Phase\"]",
-        "switch_1_customname": "1 Phase or 3 Phase system",
+        "switch_1_customname": "0. 1 Phase or 3 Phase system",
         "switch_1_group": "Modbus",
         "switch_1_include_measurement": false,
         "switch_1_rgb_color_wheel": false,
@@ -2586,6 +2587,48 @@
         ]
     },
     {
+        "id": "fec36069f2bb0cc1",
+        "type": "victron-virtual-indicator",
+        "z": "70a14dcf17e0fb39",
+        "name": "Modbus Power ask",
+        "client": "victron-client-id",
+        "customname": "5. Modbus Battery Power Ask",
+        "group": "Modbus",
+        "indicator_type": 1,
+        "unit": "W",
+        "labels": "",
+        "primary_label": " ",
+        "range_min": "",
+        "range_max": "",
+        "decimals": "0",
+        "show_ui_input": 1,
+        "x": 590,
+        "y": 440,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "5182b67d9d678d70",
+        "type": "function",
+        "z": "70a14dcf17e0fb39",
+        "name": "Modbus vermogensvraag",
+        "func": "\n// Tibber vermogensvraag\n// Register 44106 + 44107 = signed 32-bit\n// Schaalfactor: 10 W\n// Netlaadstatus: bestaande 44108-functie\n\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\n// --------------------------------------------------\n// TIBBER VERMOGENSVRAAG\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord  = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Tibber-registers 44106/44107 niet beschikbaar\");\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Geen Tibber-vermogensvraag\"\n    });\n\n    return null;\n}\n\n// --------------------------------------------------\n// SIGNED 32-BIT DECODER\n// --------------------------------------------------\n\nvar raw = highWord * 65536 + lowWord;\n\nif (raw >= 2147483648) {\n    raw -= 4294967296;\n}\n\n// Omzetten naar Watt\nvar watts = raw * 10;\n\n// --------------------------------------------------\n// NETLADEN STATUS UIT 44108-FUNCTIE\n// --------------------------------------------------\n\nvar grid = flow.get(\"44108_grid_charge\");\n\nvar unit;\n\nif (grid === 1) {\n    unit = \"W Grid Charge ON\";\n} else if (grid === 0) {\n    unit = \"W Grid Charge OFF\";\n} else {\n    unit = \"W Grid Charge unknown\";\n}\n\n// --------------------------------------------------\n// VICTRON VIRTUAL INDICATOR\n// --------------------------------------------------\n\nmsg.topic = \"tibber_power_request\";\n\nmsg.payload = {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n};\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: watts + \" W | \" + unit\n});\n\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 440,
+        "wires": [
+            [
+                "fec36069f2bb0cc1"
+            ]
+        ]
+    },
+    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2651,7 +2694,7 @@
         }
     },
     {
-        "id": "e16947bc0f40485c",
+        "id": "4a97d6cf87b7d5e8",
         "type": "global-config",
         "env": [],
         "modules": {
