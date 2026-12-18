@@ -1828,7 +1828,8 @@
             [],
             [],
             [
-                "8d54d384a63e6a89"
+                "8d54d384a63e6a89",
+                "4a80827a0c64aec5"
             ]
         ]
     },
@@ -2607,7 +2608,7 @@
             "type": "object",
             "value": null
         },
-        "name": "Grid-setpoint",
+        "name": "Grid-setpoint override",
         "onlyChanges": true,
         "roundValues": "no",
         "rateLimit": 0,
@@ -2624,8 +2625,47 @@
         "outputFalse": "false",
         "outputOnChange": false,
         "debounce": 2000,
-        "x": 1570,
+        "x": 1600,
         "y": 140,
+        "wires": []
+    },
+    {
+        "id": "4a80827a0c64aec5",
+        "type": "victron-output-ess",
+        "z": "70a14dcf17e0fb39",
+        "outputs": 0,
+        "service": "com.victronenergy.settings",
+        "path": "/Settings/CGwacs/AcPowerSetPoint",
+        "serviceObj": {
+            "service": "com.victronenergy.settings",
+            "name": "Venus settings",
+            "communityTag": "ess"
+        },
+        "pathObj": {
+            "path": "/Settings/CGwacs/AcPowerSetPoint",
+            "type": "integer",
+            "name": "Grid set-point (W)",
+            "mode": "both"
+        },
+        "name": "",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1Operator": ">",
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "condition2Enabled": false,
+        "condition2Service": "",
+        "condition2Path": "",
+        "condition2Operator": ">",
+        "logicOperator": "AND",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "outputOnChange": false,
+        "debounce": 2000,
+        "x": 820,
+        "y": 100,
         "wires": []
     },
     {
@@ -2694,7 +2734,7 @@
         }
     },
     {
-        "id": "144d55bea89983ed",
+        "id": "817e1daffd638407",
         "type": "global-config",
         "env": [],
         "modules": {
