@@ -1169,7 +1169,7 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1300,
+        "x": 1290,
         "y": 560,
         "wires": []
     },
@@ -2613,7 +2613,7 @@
         "type": "function",
         "z": "70a14dcf17e0fb39",
         "name": "Modbus vermogensvraag",
-        "func": "\n// Tibber vermogensvraag\n// Register 44106 + 44107 = signed 32-bit\n// Schaalfactor: 10 W\n// Netlaadstatus: bestaande 44108-functie\n\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\n// --------------------------------------------------\n// TIBBER VERMOGENSVRAAG\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord  = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Tibber-registers 44106/44107 niet beschikbaar\");\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Geen Tibber-vermogensvraag\"\n    });\n\n    return null;\n}\n\n// --------------------------------------------------\n// SIGNED 32-BIT DECODER\n// --------------------------------------------------\n\nvar raw = highWord * 65536 + lowWord;\n\nif (raw >= 2147483648) {\n    raw -= 4294967296;\n}\n\n// Omzetten naar Watt\nvar watts = raw * 10;\n\n// --------------------------------------------------\n// NETLADEN STATUS UIT 44108-FUNCTIE\n// --------------------------------------------------\n\nvar grid = flow.get(\"44108_grid_charge\");\n\nvar unit;\n\nif (grid === 1) {\n    unit = \"W Grid Charge ON\";\n} else if (grid === 0) {\n    unit = \"W Grid Charge OFF\";\n} else {\n    unit = \"W Grid Charge unknown\";\n}\n\n// --------------------------------------------------\n// VICTRON VIRTUAL INDICATOR\n// --------------------------------------------------\n\nmsg.topic = \"tibber_power_request\";\n\nmsg.payload = {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n};\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: watts + \" W | \" + unit\n});\n\nreturn msg;\n",
+        "func": "// --------------------------------------------------\n// MODBUS CONTROL STATUS\n// --------------------------------------------------\n\nvar enabled = flow.get(\"solis_victron_control_enabled\") === true;\n\nif (!enabled) {\n    msg.topic = \"tibber_power_request\";\n\n    msg.payload = {\n        \"/GenericInput/0/Value\": \"0\",\n        \"/GenericInput/0/Status\": \"\",\n        \"/GenericInput/0/Settings/Unit\": \" Modbus control OFF\"\n    };\n\n    node.status({\n        fill: \"grey\",\n        shape: \"ring\",\n        text: \"Modbus control OFF\"\n    });\n\n    return msg;\n}\n// Tibber vermogensvraag\n// Register 44106 + 44107 = signed 32-bit\n// Schaalfactor: 10 W\n// Netlaadstatus: bestaande 44108-functie\n\nvar registers = flow.get(\"solis_virtual_registers\") || {};\n\n// --------------------------------------------------\n// TIBBER VERMOGENSVRAAG\n// --------------------------------------------------\n\nvar highWord = Number(registers[\"44106\"]);\nvar lowWord  = Number(registers[\"44107\"]);\n\nif (\n    !Number.isInteger(highWord) ||\n    !Number.isInteger(lowWord) ||\n    highWord < 0 || highWord > 65535 ||\n    lowWord < 0 || lowWord > 65535\n) {\n    node.warn(\"Tibber-registers 44106/44107 niet beschikbaar\");\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"Geen Tibber-vermogensvraag\"\n    });\n\n    return null;\n}\n\n// --------------------------------------------------\n// SIGNED 32-BIT DECODER\n// --------------------------------------------------\n\nvar raw = highWord * 65536 + lowWord;\n\nif (raw >= 2147483648) {\n    raw -= 4294967296;\n}\n\n// Omzetten naar Watt\nvar watts = raw * 10;\n\n// --------------------------------------------------\n// NETLADEN STATUS UIT 44108-FUNCTIE\n// --------------------------------------------------\n\nvar grid = flow.get(\"44108_grid_charge\");\n\nvar unit;\n\nif (grid === 1) {\n    unit = \"W Grid Charge ON\";\n} else if (grid === 2) {\n    unit = \"W Grid Charge OFF\";\n} else {\n    unit = \"W Grid Charge unknown\";\n}\n\n// --------------------------------------------------\n// VICTRON VIRTUAL INDICATOR\n// --------------------------------------------------\n\nmsg.topic = \"tibber_power_request\";\n\nmsg.payload = {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n};\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: watts + \" W | \" + unit\n});\n\nreturn msg;\n",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -2694,7 +2694,7 @@
         }
     },
     {
-        "id": "4a97d6cf87b7d5e8",
+        "id": "b850259d731fa69a",
         "type": "global-config",
         "env": [],
         "modules": {
