@@ -755,7 +755,7 @@ The proxy implements the following selected Solis-compatible holding registers. 
 | 33029–33030 | Lifetime PV energy | Unsigned 32-bit value, high word first |
 | 33035 | Daily PV energy | Not available; returns 0 |
 | 33057–33058 | Total PV input power | Unsigned 32-bit watts, high word first |
-| 33067 | Rated apparent power | Not available; returns 0 |
+| 33067 | Rated apparent power | Configurable virtual rated power from the VRM control; value in 10 VA units (W ÷ 10), e.g. 12,000 W = 1,200 |
 | 33069 | HMI firmware subversion | Emulated |
 | 33121 | Battery operating status | Flow-provided status |
 | 33135 | Battery charge/discharge direction | `0` = charging; `1` = discharging |
