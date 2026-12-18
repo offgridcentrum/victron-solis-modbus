@@ -525,42 +525,25 @@ The proxy supports two inverter model selections:
 
 The default selection is `2050`.
 
-The inverter type can be changed through the dashboard or the VRM virtual switch **1 Phase or 3 Phase system**. The VRM switch offers `3 Phase` and `1 Phase`; these map to model codes `2050` and `2030`, respectively. The selected value is reported through Modbus register `35000`.
+The inverter type can be changed through the dashboard or the VRM selector **0. 1 Phase or 3 Phase system**. The VRM switch offers `3 Phase` and `1 Phase`; these map to model codes `2050` and `2030`, respectively. The selected value is reported through Modbus register `35000`.
 
 The default model is `2050` (three-phase LV). The selected type is saved in `/data/home/nodered/.node-red/system_type.txt` and restored when Node-RED starts.
 
 ## VRM controls and persistent settings
 
-The supplied flow exposes four virtual switches in the Victron VRM interface. They are grouped under **Modbus**. These controls are separate from the FlowFuse dashboard controls described above.
+The supplied flow exposes four `victron-virtual-switch` controls and one `victron-virtual-indicator` in the Victron VRM interface. All five are grouped under **Modbus**. The names below are the exact VRM custom names configured in the supplied Node-RED flow. These controls are separate from the FlowFuse dashboard controls described above.
 
-| VRM control | Type and range | Purpose |
+| Exact VRM name | Type and range | Purpose |
 |---|---|---|
-| **ESS Control** | On / Off | Enables or disables the central Victron ESS control function. It starts in Off by default. |
-| **default Grid Setpoint in DESS mode (W)** | Slider: -10,000 to +10,000 W, 50 W steps | Sets the manual grid setpoint used when Tibber Remote Dispatch is not active. |
-| **Modbus MAX Charge/Discharge power** | Slider: 3,000 to 60,000 W, 500 W steps | Sets the virtual Solis rated apparent power exposed in register `33067`. |
-| **1 Phase or 3 Phase system** | Selector: `3 Phase` / `1 Phase` | Selects the virtual inverter model: `2050` / `2030`. |
-
-### ESS Control
-
-**ESS Control** is the master enable for the active Victron control layer. When Off, the control function sends DESS mode `0`, applies the manual grid setpoint and sends `DisableCharge = 0`. When On, the flow can use Tibber Remote Dispatch if registers `44100 = 1` and `44105 = 2`; otherwise it remains in manual mode.
-
-The flow also contains two Inject nodes named `control_enable (ON)` and `control_enable (OFF)`. These are Node-RED editor controls for setting the same central enable state; they are not additional VRM switches.
-
-### Manual grid setpoint
-
-The VRM slider **default Grid Setpoint in DESS mode (W)** sends the manual grid setpoint to the control function. It is used in both central-control Off mode and enabled manual mode; the Tibber PI controller is only used when Remote Dispatch is active.
-
-The function validates manual setpoints to ±25,000 W. The VRM slider itself is narrower, from -10,000 to +10,000 W, in 50 W increments. The flow includes an Inject node named `SET YOUR default Gridsetpoint Here` with an initial payload of `0 W`.
-
-### Maximum charge/discharge power
-
-The **Modbus MAX Charge/Discharge power** slider is a virtual inverter configuration value, not a direct Victron power command. Its range is 3,000–60,000 W in 500 W increments. The value is mapped to Solis register `33067` in units of 10 W (for example, 15,000 W is represented by register value 1,500).
-
-This setting is saved in `/data/home/nodered/.node-red/ratedpower_state.txt` and restored at startup.
+| **0. 1 Phase or 3 Phase system** | Selector: `3 Phase` / `1 Phase` | Selects the virtual inverter model: `2050` / `2030`. |
+| **1. Modbus ESS Control** | On / Off | Enables or disables the central Victron ESS control function. Initial value is Off. |
+| **2. default Grid Setpoint in DESS mode (W)** | Slider: -10,000 to +10,000 W, 50 W steps | Sets the manual grid setpoint used when Tibber Remote Dispatch is not active. |
+| **3. Modbus Battery Charge/Discharge power** | Slider: 3,000 to 60,000 W, 500 W steps | Sets the virtual Solis rated apparent power exposed in register `33067`. |
+| **4. Modbus Battery Power Ask** | Virtual indicator | Displays the Tibber power request when local control and external Remote Dispatch are both active. Otherwise displays `0` and shows the applicable control states in its Unit text. |
 
 ### Phase selection
 
-The **1 Phase or 3 Phase system** VRM selector maps as follows:
+The **0. 1 Phase or 3 Phase system** VRM selector maps as follows:
 
 | VRM selection | Internal value | Solis model code |
 |---|---:|---:|
@@ -568,6 +551,49 @@ The **1 Phase or 3 Phase system** VRM selector maps as follows:
 | 1 Phase | `1` | `2030` |
 
 The selected model code is exposed in register `35000`. The setting is saved in `/data/home/nodered/.node-red/system_type.txt` and restored at startup. The dashboard selector controls the same inverter model setting.
+
+### ESS Control
+
+**1. Modbus ESS Control** is the master enable for the active Victron control layer. When Off, the control function sends DESS mode `0`, applies the manual grid setpoint and sends `DisableCharge = 0`. When On, the flow can use Tibber Remote Dispatch if registers `44100 = 1` and `44105 = 2`; otherwise it remains in manual mode.
+
+The flow also contains two Inject nodes named `control_enable (ON)` and `control_enable (OFF)`. These are Node-RED editor controls for setting the same central enable state; they are not additional VRM switches.
+
+### Manual grid setpoint
+
+The VRM slider **2. default Grid Setpoint in DESS mode (W)** sends the manual grid setpoint to the control function. It is used in both central-control Off mode and enabled manual mode; the Tibber PI controller is only used when Remote Dispatch is active.
+
+The function validates manual setpoints to ±25,000 W. The VRM slider itself is narrower, from -10,000 to +10,000 W, in 50 W increments. The flow includes an Inject node named `SET YOUR default Gridsetpoint Here` with an initial payload of `0 W`.
+
+### Maximum charge/discharge power
+
+The **3. Modbus Battery Charge/Discharge power** slider is a virtual inverter configuration value, not a direct Victron power command. Its range is 3,000–60,000 W in 500 W increments. The value is mapped to Solis register `33067` in units of 10 W (for example, 15,000 W is represented by register value 1,500).
+
+This setting is saved in `/data/home/nodered/.node-red/ratedpower_state.txt` and restored at startup.
+
+### 4. Modbus Battery Power Ask — virtual indicator
+
+A separate Function node updates the Victron `victron-virtual-indicator` for the Tibber power request. It reads the signed 32-bit target from virtual registers `44106` and `44107`, combines the words high-word first, converts two's-complement signed values, and multiplies the result by 10 to obtain watts.
+
+The indicator combines two independent Boolean states:
+
+- Local control: `solis_victron_control_enabled`.
+- External Remote Dispatch: `solis_tibber_active` (derived from `44100 = 1` and `44105 = 2`).
+
+The current output behavior is:
+
+| Modbus control | External control | Indicator value | Unit text |
+|---|---|---:|---|
+| OFF | OFF | `0` | `Contr. OFF \| ext. Contr. OFF` |
+| OFF | ON | `0` | `Contr. OFF \| ext. Contr. ON` |
+| ON | ON | Decoded Tibber power request | `W Grid Charge ON` or `W Grid Charge OFF` (or `W Grid Charge unknown`) |
+| ON | OFF | `0` | `Contr. ON \| ext. Contr. OFF` |
+
+Thus the numerical Tibber request is exposed only when local control and external Remote Dispatch are both active. In each of the other three combinations, the indicator is explicitly updated to zero so that it does not retain a previous power value. When both are active, the Unit text retains the existing grid-charge indication derived from `44108_grid_charge`.
+
+If registers `44106` or `44107` are invalid or unavailable, the indicator uses `0` rather than forwarding an invalid number. The Function node's own Node-RED status text also includes the selected Unit text, the displayed power value and the grid-charge state. The indicator message uses topic `tibber_power_request` and writes the Victron virtual-indicator properties `/GenericInput/0/Value`, `/GenericInput/0/Status` and `/GenericInput/0/Settings/Unit`.
+
+The Unit text `external control ON/OFF` is a logical Remote Dispatch state derived from the two control registers. It is not a test of TCP connectivity to the Tibber client.
+
 
 ### Persistence after restart
 
@@ -579,7 +605,7 @@ The flow stores the following VRM settings on the GX device:
 | Rated power | `/data/home/nodered/.node-red/ratedpower_state.txt` |
 | Single-/three-phase selection | `/data/home/nodered/.node-red/system_type.txt` |
 
-The control-state file stores two comma-separated values: `control_enable,grid_setpoint`. For example, `0,200` means central control Off and a manual grid setpoint of 200 W. At startup, the flow reads this file and restores both values. Therefore, if ESS Control was saved as On before a restart, it is restored as On after startup. Take this into account when commissioning or servicing the GX device.
+The control-state file stores two comma-separated values: `control_enable,grid_setpoint`. For example, `0,200` means central control Off and a manual grid setpoint of 200 W. At startup, the flow reads this file and restores both values. Therefore, if **1. Modbus ESS Control** was saved as On before a restart, it is restored as On after startup. Take this into account when commissioning or servicing the GX device.
 
 The rated-power and system-type files are also read during startup. If a stored value is invalid, the corresponding validation node rejects it rather than forwarding it as a valid setting.
 
@@ -594,7 +620,7 @@ The control layer is therefore not read-only. Enabling it can change the Victron
 
 ### Central control enable and operating modes
 
-The main function is **Tibber Battery Control – Victron ESS**. Its central enable is stored as `solis_victron_control_enabled` and defaults to `false`. The VRM switch **ESS Control** and the inject nodes `control_enable (ON)` and `control_enable (OFF)` set this value.
+The main function is **Tibber Battery Control – Victron ESS**. Its central enable is stored as `solis_victron_control_enabled` and defaults to `false`. The VRM switch **1. Modbus ESS Control** and the inject nodes `control_enable (ON)` and `control_enable (OFF)` set this value.
 
 The active control source is selected from the virtual Remote Dispatch registers:
 
@@ -607,13 +633,25 @@ The active control source is selected from the virtual Remote Dispatch registers
 | 44109 | Present in the emulated register map; it is not used as a Victron minimum-SOC output by the current control function |
 | 44101 | Dispatch timer in minutes |
 
-The Tibber PI controller is active only when all three conditions are true:
+The Remote Dispatch state is evaluated independently of the local central-control enable. The function stores the decoded values in Node-RED flow context on each execution:
 
-1. Central Victron control is enabled.
+| Flow context key | Value | Meaning |
+|---|---|---|
+| `solis_tibber_dispatch_enabled` | Register `44100` as a number | `1` means Remote Dispatch is enabled; `0` means disabled |
+| `solis_tibber_control_mode` | Register `44105` as a number | `2` selects the real-time Tibber control mode |
+| `solis_tibber_active` | Boolean | `true` only when `44100 = 1` **and** `44105 = 2` |
+
+This separation is intentional: `solis_victron_control_enabled` is the local ESS-control master switch, while `solis_tibber_active` represents the external Remote Dispatch state. The latter can therefore be true while local Victron control is Off.
+
+The Tibber PI control path is used only when both layers allow it:
+
+1. Central Victron control `solis_victron_control_enabled` is `true`.
 2. Register `44100` equals `1`.
-3. Register `44105` equals `2`.
+3. Register `44105` equals `2` (therefore `solis_tibber_active` is `true`).
 
-If dispatch is not enabled in that combination, the main function uses the manual setpoint path; it does not apply the Tibber PI correction.
+If the external dispatch condition is not met while central control is enabled, the main function uses the manual setpoint path; it does not apply the Tibber PI correction. If central control is Off, the function sends the manual setpoint and resets the PI state, regardless of the external dispatch state.
+
+The three `solis_tibber_*` values above are stored using Node-RED `flow.set()` context. They are available to other Function nodes in the same flow context. They are not written by this function to the `control_state.txt` file; survival across a Node-RED restart depends on the configured Node-RED context storage backend.
 
 ### OFF mode
 
@@ -687,6 +725,10 @@ The function **Solis 44108 – Remote Dispatch functie-decoder** splits register
 | 6–7 | Backup | Backup setting |
 
 When the flow is not in active Tibber mode, the decoder forces the grid-charge field to `1` (charging from grid permitted). In Tibber mode it follows the value encoded in register 44108. The decoded values are shown in the Node-RED node status.
+
+The decoder also stores the effective grid-charge field in flow context as `44108_grid_charge`, allowing other Function nodes to use the decoded setting without rereading or decoding the register. Outside active Tibber mode, the decoder forces this effective field to `1` (grid charging permitted); in active Tibber mode, it follows bits 4–5 from register `44108`.
+
+In the current indicator mapping, grid field value `1` is displayed as `Grid Charge ON`, while values `0` and `2` are displayed as `Grid Charge OFF`. Other values are displayed as unknown. This is the mapping used by the current Node-RED flow; it should not be interpreted as a complete vendor enum specification.
 
 ### PV-surplus charging limitation in Tibber mode
 
@@ -866,6 +908,19 @@ This project provides a virtual Modbus interface. It does not turn the Victron s
 The simulated firmware identification values are an emulation profile and are not verified firmware versions from a physical inverter.
 
 The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
+
+## Changes documented on 18 December 2026
+
+The following control and monitoring behavior was added or clarified in the Node-RED flow:
+
+- The main ESS control function now publishes the Remote Dispatch register state as flow-context values: `solis_tibber_dispatch_enabled`, `solis_tibber_control_mode` and `solis_tibber_active`.
+- The Remote Dispatch active flag is calculated from register `44100 = 1` and register `44105 = 2`, independently of the local `solis_victron_control_enabled` master switch.
+- The 44108 decoder stores its effective grid-charge field in `44108_grid_charge` for reuse by other Function nodes.
+- The Tibber power-request indicator combines local control and external Remote Dispatch state, explicitly writes zero in all states except local control ON plus external control ON, and retains the Grid Charge Unit text in that fully active state.
+- The Tibber power request is decoded from registers `44106` and `44107` as signed 32-bit, high word first, with a scale factor of 10 W.
+- The four indicator states and their Unit strings are documented in the section above.
+
+These flow-context keys are Node-RED context values. They are not automatically equivalent to the file-backed persistence used for the central enable/manual grid setpoint, rated power or inverter phase selection. Configure persistent context storage separately if these additional values must survive a Node-RED restart.
 
 ## License
 
