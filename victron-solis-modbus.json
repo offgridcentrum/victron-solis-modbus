@@ -1484,45 +1484,6 @@
         ]
     },
     {
-        "id": "4db0035ac02a4528",
-        "type": "victron-output-ess",
-        "z": "70a14dcf17e0fb39",
-        "outputs": 0,
-        "service": "com.victronenergy.settings",
-        "path": "/Settings/CGwacs/AcPowerSetPoint",
-        "serviceObj": {
-            "service": "com.victronenergy.settings",
-            "name": "Venus settings",
-            "communityTag": "ess"
-        },
-        "pathObj": {
-            "path": "/Settings/CGwacs/AcPowerSetPoint",
-            "type": "integer",
-            "name": "Grid set-point (W)",
-            "mode": "both"
-        },
-        "name": "",
-        "onlyChanges": true,
-        "roundValues": "no",
-        "rateLimit": 0,
-        "conditionalMode": false,
-        "condition1Operator": ">",
-        "condition1HysteresisEnabled": false,
-        "condition1HysteresisThreshold": "",
-        "condition2Enabled": false,
-        "condition2Service": "",
-        "condition2Path": "",
-        "condition2Operator": ">",
-        "logicOperator": "AND",
-        "outputTrue": "true",
-        "outputFalse": "false",
-        "outputOnChange": false,
-        "debounce": 2000,
-        "x": 1580,
-        "y": 140,
-        "wires": []
-    },
-    {
         "id": "ff246efb6dca0b05",
         "type": "inject",
         "z": "70a14dcf17e0fb39",
@@ -1738,7 +1699,7 @@
         "y": 140,
         "wires": [
             [
-                "4db0035ac02a4528"
+                "20d42d2398b6db29"
             ]
         ]
     },
@@ -2629,6 +2590,45 @@
         ]
     },
     {
+        "id": "20d42d2398b6db29",
+        "type": "victron-output-custom",
+        "z": "70a14dcf17e0fb39",
+        "outputs": 0,
+        "client": "victron-client-id",
+        "service": "com.victronenergy.hub4/0",
+        "path": "/Overrides/Setpoint",
+        "serviceObj": {
+            "service": "com.victronenergy.hub4/0",
+            "name": "ESS (0)"
+        },
+        "pathObj": {
+            "path": "/Overrides/Setpoint",
+            "name": "/Overrides/Setpoint",
+            "type": "object",
+            "value": null
+        },
+        "name": "Grid-setpoint",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1Operator": ">",
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "condition2Enabled": false,
+        "condition2Service": "",
+        "condition2Path": "",
+        "condition2Operator": ">",
+        "logicOperator": "AND",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "outputOnChange": false,
+        "debounce": 2000,
+        "x": 1570,
+        "y": 140,
+        "wires": []
+    },
+    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2694,7 +2694,7 @@
         }
     },
     {
-        "id": "523d044540de5313",
+        "id": "144d55bea89983ed",
         "type": "global-config",
         "env": [],
         "modules": {
