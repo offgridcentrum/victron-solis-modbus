@@ -2586,74 +2586,6 @@
         ]
     },
     {
-        "id": "578ed1a2e2276fcc",
-        "type": "exec",
-        "z": "70a14dcf17e0fb39",
-        "command": "date '+Cerbo tijd: %d-%m-%Y, %H:%M:%S%nTijdzone: %Z%nUTC-offset: %z'",
-        "addpay": "",
-        "append": "",
-        "useSpawn": "false",
-        "timer": "",
-        "winHide": false,
-        "oldrc": false,
-        "name": "",
-        "x": 1360,
-        "y": 980,
-        "wires": [
-            [
-                "ddacc9ffa0136c56"
-            ],
-            [],
-            []
-        ]
-    },
-    {
-        "id": "cb937997fa368522",
-        "type": "inject",
-        "z": "70a14dcf17e0fb39",
-        "name": "",
-        "props": [
-            {
-                "p": "payload"
-            },
-            {
-                "p": "topic",
-                "vt": "str"
-            }
-        ],
-        "repeat": "",
-        "crontab": "",
-        "once": false,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "",
-        "payloadType": "date",
-        "x": 1180,
-        "y": 860,
-        "wires": [
-            [
-                "578ed1a2e2276fcc"
-            ]
-        ]
-    },
-    {
-        "id": "ddacc9ffa0136c56",
-        "type": "debug",
-        "z": "70a14dcf17e0fb39",
-        "name": "debug 23",
-        "active": true,
-        "tosidebar": true,
-        "console": false,
-        "tostatus": false,
-        "complete": "true",
-        "targetType": "full",
-        "statusVal": "",
-        "statusType": "auto",
-        "x": 1700,
-        "y": 860,
-        "wires": []
-    },
-    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2719,7 +2651,7 @@
         }
     },
     {
-        "id": "8b2faa6040c07aa1",
+        "id": "ad2b87f554e12a0f",
         "type": "global-config",
         "env": [],
         "modules": {
