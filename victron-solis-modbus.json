@@ -1679,31 +1679,6 @@
         "wires": []
     },
     {
-        "id": "e6059d8c1807a5c8",
-        "type": "delay",
-        "z": "70a14dcf17e0fb39",
-        "name": "",
-        "pauseType": "rate",
-        "timeout": "5",
-        "timeoutUnits": "seconds",
-        "rate": "1",
-        "nbRateUnits": "5",
-        "rateUnits": "second",
-        "randomFirst": "1",
-        "randomLast": "5",
-        "randomUnits": "seconds",
-        "drop": true,
-        "allowrate": false,
-        "outputs": 1,
-        "x": 1280,
-        "y": 140,
-        "wires": [
-            [
-                "20d42d2398b6db29"
-            ]
-        ]
-    },
-    {
         "id": "bdaadbc93d0aa7fa",
         "type": "victron-virtual-switch",
         "z": "70a14dcf17e0fb39",
@@ -1879,7 +1854,7 @@
                 "8127776f4def966a"
             ],
             [
-                "e6059d8c1807a5c8"
+                "20d42d2398b6db29"
             ],
             [],
             [
@@ -2625,7 +2600,7 @@
         "outputFalse": "false",
         "outputOnChange": false,
         "debounce": 2000,
-        "x": 1600,
+        "x": 1520,
         "y": 140,
         "wires": []
     },
@@ -2774,7 +2749,7 @@
         }
     },
     {
-        "id": "bc2c95ba856d6605",
+        "id": "ff97cedafb9a75b7",
         "type": "global-config",
         "env": [],
         "modules": {
