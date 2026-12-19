@@ -13,7 +13,7 @@ This project converts live Victron system measurements into Solis-compatible Mod
 - Supports virtual register and coil storage for compatible write requests; writes are not forwarded to Victron.
 - Supports additional identification and diagnostic function codes.
 - Provides synthetic inverter identification and firmware information.
-- Configurable single-phase or three-phase inverter model.
+- Automatically detects single-phase or three-phase operation from the Victron VE.Bus service.
 - Dashboard with live PV, grid, battery and household measurements.
 - Separate dashboard panels for Tibber Remote Dispatch and the internal Tibber ESS controller status.
 - Displays Tibber request, measured battery power, PV surplus, home load, calculated/offered grid setpoint, heartbeat, Peak Shaving limits, RatedPower and phase count.
@@ -71,7 +71,7 @@ External Modbus TCP client
 6. Check that the imported nodes have no missing-module warnings.
 7. Deploy the flow.
 8. Open the dashboard, normally at `http://<GX-IP>:1880/dashboard/proxy`.
-9. Select the correct virtual inverter type.
+9. Verify that the automatically detected phase count and virtual inverter type are correct.
 10. Verify the input measurements and Modbus communication before connecting the intended client.
 
 The proxy listens on TCP port `1502` by default. You can connect directly to this port if the Modbus client supports a custom port.
@@ -482,9 +482,7 @@ If PV or home-load measurements are missing or stale, the panel reports Wacht op
 
 ### Inverter configuration
 
-The inverter model can be selected directly through the dashboard.
-
-The selected model is used for the inverter phase type reported through Modbus register `35000`.
+The dashboard displays the automatically detected inverter phase type. The phase count is read from the VE.Bus service and mapped to model code `2030` (single-phase) or `2050` (three-phase), which is reported through Modbus register `35000`.
 
 ### Inverter identification
 
@@ -572,7 +570,7 @@ The supplied flow contains two Victron GUI virtual controls in the Modbus group:
 
 | Exact VRM name | Type | Purpose |
 |---|---|---|
-| Modbus ESS Control | Virtual switch, On / Off | Master enable for the active Victron ESS control function. Initial/restored default is Off. |
+| Modbus ESS Control | Virtual switch, On / Off | Master enable for the active Victron ESS control function. Defaults to Off when no saved On state is restored. |
 | Modbus Power ask | Virtual indicator | Displays the signed Tibber power request when local control and external Remote Dispatch are both active; otherwise it displays zero with a status/unit message describing the control states. |
 
 There is no manual grid-setpoint slider in the current V3.1 JSON. The former manual grid-setpoint path and its persistence are not part of this flow. The controller uses the Tibber target in Remote Dispatch registers 44106 and 44107 when all enable conditions are met.
@@ -923,7 +921,7 @@ When central Victron control is Off, or Tibber Remote Dispatch is not active, th
 - Sends DESS payload `1` to the configured output node.
 - Publishes the control indicator on output 3.
 
-This V3.1 OFF behavior supersedes older descriptions above that describe passing the stored manual grid setpoint through while central control is Off. The legacy manual grid-setpoint value remains stored by the VRM control/persistence flow, but this current function does not apply it in the OFF/no-Tibber branch. It clears the override instead. The manual setpoint is therefore not an active control path in V3.1.
+This V3.1 OFF behavior is the current implementation: the flow has no manual grid-setpoint slider, manual setpoint input or manual setpoint persistence path. When control is Off or Tibber is inactive, it clears the grid-setpoint override instead.
 
 ### Current function outputs
 
