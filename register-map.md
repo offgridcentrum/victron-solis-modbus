@@ -1,217 +1,139 @@
 # Modbus Register Map
 
-This document describes the Modbus register mapping exposed by the Victron to Solis Modbus TCP Proxy.
-
-The proxy emulates selected registers and identification responses of a Solis S6-EH1P or S6-EH3P inverter using live measurements from a Victron GX device.
-
-The implementation is read-only. Modbus write requests are rejected and are never forwarded to the Victron system.
+This document describes the register mapping implemented by the V3.1 Node-RED flow. It emulates selected Solis S6-EH1P / S6-EH3P registers using Victron GX measurements. It is a virtual interface and does not communicate with a physical Solis inverter.
 
 ## General information
 
-| Property | Value |
+| Property | Implementation |
 |---|---|
 | Protocol | Modbus TCP |
 | TCP port | 1502 |
-| Device | Virtual Solis S6-EH1P / S6-EH3P |
-| Function code 03 | Read Holding Registers |
-| Function code 04 | Read Input Registers |
-| Function code 17 | Report Slave ID |
-| Function code 43 / MEI 14 | Read Device Identification |
 | Register addressing | Decimal |
+| Function codes | 1, 2, 3, 4, 5, 6, 8, 15, 16, 17, 22, 23, 43 |
+| FC3 / FC4 | Same register values |
 | 32-bit word order | High word first |
-| Access | Read-only |
+| Writes | Virtual register/coil storage only; never forwarded to Victron |
+| Protected addresses | 33000–35999 and 43019 |
 
-Function codes 03 and 04 expose the same register values for compatibility.
+The server supports read/write function codes. Writes affect only virtual storage. Protected telemetry/identity registers and register 43019 cannot be overwritten. Writes are logged. Unsupported registers return zero unless stated otherwise.
 
-Function codes 17 and 43 provide simulated device identification information.
+## Telemetry and identification registers
 
-Unsupported registers return zero.
-
-## Register overview
-
-| Register | Data type | Description | Source / Value |
+| Register | Type | Description | Implementation |
 |---|---|---|---|
-| 33000 | UINT16 | Product model code | Fixed value: 0 |
-| 33001 | UINT16 | DSP firmware major version | Simulated value: 0x0F |
-| 33002 | UINT16 | HMI firmware major version | Simulated value: 0x1B |
-| 33003 | UINT16 | Protocol version | Fixed value: 0 |
-| 33004–33019 | ASCII | Device serial number | Synthetic serial: `S2WLSTFAKE001` |
-| 33021 | UINT16 | DSP firmware subversion | Simulated value: 0xA2 |
-| 33029–33030 | UINT32 | Lifetime PV energy | Combined available PV energy counters |
-| 33035 | UINT32 | Daily PV energy | Unavailable; always 0 |
-| 33057–33058 | UINT32 | Total PV power | Combined AC and DC PV power |
-| 33067 | UINT32 | Rated apparent power | Fixed value: 0 |
-| 33069 | UINT16 | HMI firmware subversion | Simulated value: 0xB2 |
-| 33121 | UINT16 | Operating status | Fixed value: 0 |
-| 33135 | UINT16 | Battery direction | 0 = charging, 1 = discharging |
-| 33139 | UINT16 | Battery state of charge (SOC) | Victron battery SOC |
-| 33140 | UINT16 | Battery state of health (SOH) | Configured proxy value; default: 100% |
-| 33146–33147 | UINT32 | Home load power | Combined available consumption phases |
-| 33149–33150 | INT32 | Battery power | Victron battery power, sign converted |
-| 33263–33264 | INT32 | Grid power | Victron grid power, sign converted |
-| 35000 | UINT16 | Inverter type | 2030 or 2050 |
-| 43010 | UINT16 | Maximum battery SOC | Configured maximum SOC |
-| 43011 | UINT16 | Minimum battery SOC | Configured minimum SOC |
+| 33000 | UINT16 | Product model number | Fixed 0 |
+| 33001 | UINT16 | DSP firmware major | Simulated 15 (0x0F) |
+| 33002 | UINT16 | HMI firmware major | Simulated 79 (0x4F) |
+| 33003 | UINT16 | Protocol version | Fixed 0 |
+| 33004–33019 | ASCII | Serial number | eth0 MAC formatted as S2WLST + MAC without colons; fallback S2WLSTFAKE001 |
+| 33021 | UINT16 | DSP firmware subversion | Simulated 162 (0xA2) |
+| 33029–33030 | UINT32 | Lifetime PV energy | Sum of available AC/DC PV energy counters |
+| 33057–33058 | UINT32 | Total PV power | Sum of available AC PV 1/2 and DC PV 1/2, W |
+| 33067 | UINT16 | Rated power | Victron nominal inverter power in 10 W units |
+| 33069 | UINT16 | HMI firmware subversion | Simulated 3 |
+| 33070 | UINT16 | Warning/fault | Fixed 0 |
+| 33121 | UINT16 | Battery operating status | 1 when fresh battery power and SOC are both available; else 0 |
+| 33135 | UINT16 | Battery direction | 0 = non-negative/charging; 1 = discharging |
+| 33139 | UINT16 | Battery SOC | Victron SOC, percent |
+| 33140 | UINT16 | Battery SOH | Configured value; default 100% |
+| 33141 | UINT16 | Battery voltage | Victron voltage × 100; 0.01 V/count |
+| 33146–33147 | UINT32 | Home load | Sum of available fresh L1/L2/L3 measurements, W |
+| 33149–33150 | INT32 | Battery power | Victron sign: positive charging, negative discharging |
+| 33263–33264 | INT32 | Grid power | Victron sign inverted: positive export, negative import |
+| 34502 | UINT16 | Remote Dispatch capability | Fixed 0xAA55 |
+| 34503 | UINT16 | Remote Dispatch version | Fixed 1 |
+| 34504 | UINT16 | Remote Dispatch status | 2 when virtual register 44100 = 1; else 0 |
+| 35000 | UINT16 | Inverter type | 2030 = single-phase; 2050 = three-phase |
+| 43010 | UINT16 | Maximum battery SOC | Fixed 100% |
+| 43011 | UINT16 | Minimum battery SOC | Cached Victron BatteryLife minimum SOC; default 10% |
+| 43019 | UINT16 | Battery rated capacity | Victron capacity in Ah; protected from writes |
 
-## Firmware identification
-
-The proxy provides simulated firmware identification values.
-
-| Firmware field | Register | Value | Hexadecimal |
-|---|---:|---:|---|
-| DSP major version | 33001 | 15 | 0x0F |
-| DSP subversion | 33021 | 162 | 0xA2 |
-| HMI major version | 33002 | 27 | 0x1B |
-| HMI subversion | 33069 | 178 | 0xB2 |
-| Protocol version | 33003 | 0 | 0x0000 |
-| Product model code | 33000 | 0 | 0x0000 |
-
-The displayed DSP and HMI firmware profile is simulated. It is an emulation profile and does not represent firmware read from a physical Solis inverter.
-
-The values are not verified firmware versions for every S6-EH1P or S6-EH3P model.
+Firmware and identity fields are simulated, not read from a physical Solis inverter.
 
 ## Device identification
 
-The proxy provides simulated device identification responses.
+FC17 Report Slave ID returns Solis S6-EH1P when phase type is 2030 and Solis S6-EH3P otherwise.
 
-### Function code 17 – Report Slave ID
-
-The Report Slave ID response returns the configured inverter model string.
-
-Possible values:
-
-- `Solis S6-EH1P`
-- `Solis S6-EH3P`
-
-### Function code 43 – Read Device Identification
-
-The proxy provides the following identification fields:
-
-| Field | Value |
-|---|---|
-| Vendor name | Ginlong |
-| Product code / model | Configured inverter model |
-| Revision | 1.0 |
-
-These identification fields are simulated and do not identify a physical inverter.
+FC43 / MEI 14 returns vendor Ginlong, the configured virtual model, and revision 1.0.
 
 ## Power sign conventions
 
-The proxy converts Victron power values to the Solis-compatible sign convention.
-
-| Measurement | Positive value | Negative value |
+| Measurement | Positive | Negative |
 |---|---|---|
-| Grid power | Export | Import |
+| Grid power in Solis registers | Export | Import |
 | Battery power | Charging | Discharging |
 
-### Battery direction register
+The flow inverts the Victron grid-power sign when creating registers 33263–33264. Battery power is passed through with the Victron sign.
 
-Register 33135 indicates the battery operating direction:
+## Phase and inverter type
 
-- `0` = Charging
-- `1` = Discharging
+The flow reads VE.Bus /Ac/NumberOfPhases. One phase maps to 2030 (Solis S6-EH1P); three phases maps to 2050 (Solis S6-EH3P). Missing or invalid phase data defaults to three-phase.
 
-The direction is provided separately from the signed battery power value.
+## Measurement sources and freshness
 
-## Inverter type selection
+Measurements are cached with timestamps and are considered fresh for 30 seconds. Stale values are not used by the register-map builder.
 
-Register 35000 identifies the configured inverter type.
-
-| Value | Inverter model | Description |
-|---|---|---|
-| 2030 | Solis S6-EH1P | Single-phase LV hybrid |
-| 2050 | Solis S6-EH3P | Three-phase LV hybrid |
-
-The default configuration is `2050`.
-
-The selected inverter model is also used in the device identification responses.
-
-## Battery registers
-
-### State of charge (SOC)
-
-Register 33139 exposes the Victron battery state of charge as a percentage.
-
-### State of health (SOH)
-
-Register 33140 exposes the configured battery state of health as a percentage.
-
-The proxy uses a default value of 100% when no SOH value has been configured.
-
-This is a simulated/configured value and is not necessarily measured from the physical battery or its BMS.
-
-### SOC limits
-
-| Register | Description |
+| Measurement | Service and D-Bus path in supplied flow |
 |---|---|
-| 43010 | Maximum battery SOC |
-| 43011 | Minimum battery SOC |
+| Grid power | com.victronenergy.grid/0 — /Ac/Power |
+| AC PV 1 / 2 | com.victronenergy.pvinverter/20 and /21 — /Ac/Power |
+| DC PV 1 / 2 | com.victronenergy.solarcharger/277 and /278 — /Yield/Power |
+| AC PV lifetime energy | PV inverter services — /Ac/Energy/Forward |
+| DC PV lifetime energy | Solar charger services — /Yield/System |
+| Battery SOC | com.victronenergy.system — /Dc/Battery/Soc |
+| Battery power | com.victronenergy.battery/512 — /Dc/0/Power |
+| Home consumption | com.victronenergy.system — /Ac/Consumption/L1/Power, L2/Power, L3/Power |
+| Battery voltage | com.victronenergy.system — /Dc/Battery/Voltage |
+| Battery capacity | com.victronenergy.system — /Dc/Battery/Capacity |
+| Battery SOH | com.victronenergy.battery/512 — /Soh |
+| Minimum SOC | com.victronenergy.settings — /Settings/CGwacs/BatteryLife/MinimumSocLimit |
+| Phase count | com.victronenergy.vebus/276 — /Ac/NumberOfPhases |
+| RatedPower source | com.victronenergy.vebus/276 — /Ac/Out/NominalInverterPower |
 
-These registers expose the configured SOC limits provided to the proxy.
+Service instance numbers are those in the exported flow and can differ between installations. Check actual Venus OS services and paths when adapting the flow.
 
-## Data handling
+PV power sums all available fresh AC/DC PV sources. Home load sums available fresh L1/L2/L3 measurements. Missing individual sources are ignored; if no source for a total is available, the measurement is unavailable rather than a valid zero. Lifetime PV energy sums available AC/DC counters and retains the last valid total if all sources become unavailable.
 
-### PV power
+## Remote Dispatch registers (44100–44199)
 
-Total PV power is calculated by adding all available, fresh PV sources:
+The Remote Dispatch area is virtual storage. Modbus writes update Node-RED flow context and selected values are interpreted by the separate Tibber Battery Control function.
 
-- AC PV inverter 1
-- AC PV inverter 2
-- DC solar charger 1
-- DC solar charger 2
+Initial defaults:
+- Register 44101 = 5 (failsafe minutes).
+- Register 44105 = 1 (control mode).
+- Other unwritten virtual registers read as 0.
 
-Missing or stale sources are ignored. A valid measurement of 0 W is accepted.
+| Register | Description | Implementation |
+|---|---|---|
+| 44100 | Dispatch enable | 0 = disabled; 1 = enabled |
+| 44101 | Failsafe timer | Minutes; starts at 5. While enabled, reads return remaining whole minutes. Writes to 44100/44101 start or refresh the timer. |
+| 44102–44104 | Reserved parameters | Virtual storage only |
+| 44105 | Control mode | Default 1; Tibber real-time control requires 2 |
+| 44106–44107 | Power target | Signed INT32, high word first, in 10 W units |
+| 44108 | Function bit field | 2-bit fields: PV bits 0–1, DO bits 2–3, Grid bits 4–5, Backup bits 6–7 |
+| 44109–44116 | Reserved/additional control | Virtual storage only; not used as a Victron minimum-SOC output |
+| 44117–44199 | Additional virtual registers | Virtual storage only; no TOU schedule execution |
 
-### Lifetime PV energy
+The controller considers Remote Dispatch active only when 44100 = 1, 44105 = 2 and the failsafe has not expired. Register 34504 reflects 44100 only; it does not confirm that all controller-active conditions are met.
 
-Lifetime PV energy is the sum of the available AC and DC PV energy counters.
+### Grid-charge field
 
-### Daily PV energy
+The controller decodes bits 4–5 of 44108. Grid field value 1 stores DisableCharge = 0; value 2 stores DisableCharge = 1. Other values leave the previous stored state unchanged.
 
-Daily PV energy is not available from the configured Victron measurement sources.
+When DisableCharge is active, positive battery charging targets are limited to available PV surplus. Negative (discharging) targets remain permitted. The project does not assert vendor enum meanings beyond the behavior implemented in this flow.
 
-The proxy deliberately returns 0 instead of estimating daily energy from lifetime counters.
+## Virtual write behavior
 
-### Home load
+- FC5 / FC15 write virtual coils.
+- FC6 / FC16 / FC22 / FC23 write virtual holding registers.
+- Writes to 33000–35999 and 43019 are blocked.
+- No Modbus write is forwarded to Victron, DESS, ESS or connected equipment.
+- The separate Tibber controller interprets selected virtual Remote Dispatch values and can send its own Victron control outputs when central control is enabled.
 
-Home load is calculated by adding all valid and fresh Victron consumption measurements:
+## Data types
 
-- L1
-- L2
-- L3
-
-Missing or stale phases are ignored.
-
-### Measurement freshness
-
-Measurements are considered fresh for a maximum of 30 seconds.
-
-Unavailable measurements are not treated as valid measurements. Stale data is not used as a fresh measurement.
-
-## Data representation
-
-- `UINT16`: Unsigned 16-bit integer.
-- `UINT32`: Unsigned 32-bit integer.
-- `INT32`: Signed 32-bit integer.
-- `ASCII`: ASCII character data.
-
-32-bit values are transmitted high word first.
-
-The serial number is synthetic and is not the serial number of a real Solis inverter.
+UINT16 = unsigned 16-bit; UINT32 = unsigned 32-bit; INT32 = signed 32-bit; ASCII = ASCII characters. 32-bit values use high word first.
 
 ## Limitations
 
-This project provides a virtual Modbus interface. It does not turn the Victron system into a physical Solis inverter.
-
-- The proxy does not communicate with a physical Solis inverter.
-- Inverter identification and firmware information are simulated.
-- The synthetic serial number is not a real Solis serial number.
-- Battery SOH is a configured proxy value and may not represent the actual battery SOH.
-- SOC limits are provided by the proxy configuration.
-- The register map implements only the registers currently required by the application.
-- Unsupported registers return zero.
-- Modbus write requests are rejected.
-- No Modbus write commands are forwarded to Victron.
-- Compatibility may vary between Solis models, firmware versions and Modbus clients.
-
-**Important:** Register scaling, units and identification behavior should be verified against the intended Solis client implementation. This document describes the values exposed by this proxy, not a guarantee of full Solis protocol compliance.
+This is a partial Solis-compatible emulation, not a physical inverter. Identification and firmware values are simulated, the serial number is synthetic, SOH defaults to 100% when not configured, daily PV energy is not mapped, and unsupported addresses return zero. Available measurements and service instances vary by installation. Verify scaling, sign conventions and behavior with the intended Modbus client before operational use.
