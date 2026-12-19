@@ -554,7 +554,7 @@ The selected model code is exposed in register `35000`. The setting is saved in 
 
 ### ESS Control
 
-**1. Modbus ESS Control** is the master enable for the active Victron control layer. When Off, the control function sends DESS mode `0`, applies the manual grid setpoint and sends `DisableCharge = 0`. When On, the flow can use Tibber Remote Dispatch if registers `44100 = 1` and `44105 = 2`; otherwise it remains in manual mode.
+**1. Modbus ESS Control** is the master enable for the active Victron control layer. When Off, the current V3.1 control function sends DESS payload `1` and clears the grid-setpoint override with `null`. When On, the flow uses Tibber Remote Dispatch only if registers `44100 = 1` and `44105 = 2`; otherwise it also clears the grid-setpoint override. The stored legacy manual grid-setpoint value is not applied.
 
 The flow also contains two Inject nodes named `control_enable (ON)` and `control_enable (OFF)`. These are Node-RED editor controls for setting the same central enable state; they are not additional VRM switches.
 
