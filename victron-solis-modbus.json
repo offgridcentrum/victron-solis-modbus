@@ -1,15 +1,15 @@
 [
     {
-        "id": "c77a23eae8e0db20",
+        "id": "8dd6694edb82275a",
         "type": "tab",
         "label": "Victron → Solis proxy v3.1",
         "disabled": false,
         "info": "Virtuele Solis S6-EH3P/EH1P Modbus TCP-server (poort 1502) met Tibber Remote Dispatch → Victron ESS."
     },
     {
-        "id": "4e74b0c4076b4837",
+        "id": "a076a38027540404",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Modbus-server (poort 1502)",
         "info": "",
         "x": 170,
@@ -17,9 +17,9 @@
         "wires": []
     },
     {
-        "id": "59fd7321a7a1c917",
+        "id": "30333411e48a3532",
         "type": "tcp in",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Solis Modbus TCP :1502",
         "server": "server",
         "host": "",
@@ -33,14 +33,14 @@
         "y": 90,
         "wires": [
             [
-                "9682a0b96e33dcda"
+                "9c06f89423e039c4"
             ]
         ]
     },
     {
-        "id": "9682a0b96e33dcda",
+        "id": "9c06f89423e039c4",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Solis Modbus server",
         "func": "\n// Virtuele Solis S6-EH3P / S6-EH1P Modbus TCP-server (FC 1-6, 8, 15-17, 22, 23, 43).\n// Leest uit flow \"solis_regs\" (gemaakt door \"Build register map\"). Schrijfacties gaan alleen naar het\n// virtuele geheugen en nooit naar Victron. Live-registers 33000-35999 en 43019 zijn beschermd (ack + log).\nconst MAXLOG = 100, MAXW = 50, K_EXP = \"solis_dispatch_expires\";\nconst D = { 44101: 5, 44105: 1 };                       // startwaarden Remote Dispatch\nconst now = Date.now();\n\nconst chunk = Buffer.isBuffer(msg.payload) ? msg.payload : Buffer.from(msg.payload || []);\nconst peer = String(msg.ip || \"?\").replace(/^::ffff:/, \"\") + \":\" + (msg.port || \"?\");\n\n// onvolledige frames per client (max 16 clients, max 60 s)\nconst pend = context.get(\"pend\") || {};\nfor (const k in pend) if (now - pend[k].t > 60000) delete pend[k];\nlet rx = pend[peer] ? Buffer.concat([pend[peer].b, chunk]) : chunk;\ndelete pend[peer];\nif (rx.length > 16384) { context.set(\"pend\", pend); return null; }\n\nconst R = flow.get(\"solis_regs\") || {};\nlet V = flow.get(\"solis_virtual_registers\");\nif (!V) { V = {}; flow.set(\"solis_virtual_registers\", V); }\nlet C = flow.get(\"solis_virtual_coils\");\nif (!C) { C = {}; flow.set(\"solis_virtual_coils\", C); }\n\nconst model = Number(flow.get(\"solis_phase_type\")) === 2030 ? \"Solis S6-EH1P\" : \"Solis S6-EH3P\";\n\n// ---- logboek (reset om middernacht, lokale tijd van de Cerbo) ----\nconst day = Math.floor((now - new Date(now).getTimezoneOffset() * 60000) / 86400000);\nlet L = flow.get(\"solis_log\");\nif (!L || L.day !== day) {\n    L = { day, since: now, reads: {}, nk: 0, rn: 0, drop: 0, writes: [], wn: 0 };\n    flow.set(\"solis_log\", L);\n}\nconst logRead = (fc, s, q) => {\n    const e = s + q - 1, k = fc + \":\" + s + \"-\" + e;\n    let r = L.reads[k];\n    if (!r && L.nk < MAXLOG) { r = L.reads[k] = { fc, s, e, n: 0, t: 0 }; L.nk++; }\n    L.rn++;\n    if (r) { r.n++; r.t = now; } else L.drop++;\n};\nconst logWrite = (fc, s, q, vals, prot) => {\n    L.wn++;\n    L.writes.unshift({ t: now, c: peer, fc, a: s, n: q, v: vals.slice(0, 12), p: prot });\n    if (L.writes.length > MAXW) L.writes.length = MAXW;\n};\n\n// ---- registers lezen / schrijven ----\nconst prot = a => (a >= 33000 && a <= 35999) || a === 43019;\nconst rd = a => {\n    if (prot(a)) {\n        if (a === 34502) return 0xAA55;                  // Remote Dispatch capability\n        if (a === 34503) return 1;                       // versie\n        if (a === 34504) return V[44100] === 1 ? 2 : 0;  // status\n        return R[a] || 0;\n    }\n    if (a === 44101 && V[44100] === 1) {                 // resterende failsafe-minuten\n        const e = Number(flow.get(K_EXP)) || 0;\n        if (e) return Math.max(0, Math.ceil((e - Date.now()) / 60000));\n    }\n    const v = V[a] ?? D[a] ?? R[a];\n    return v === undefined ? 0 : v;\n};\nconst wr = (a, val) => {\n    if (prot(a)) return false;\n    V[a] = val & 0xFFFF;\n    if (a === 44100 || a === 44101) {                    // failsafe-timer starten/herstarten\n        const en = V[44100] === 1, m = V[44101] ?? D[44101];\n        const exp = Number(flow.get(K_EXP)) || 0;\n        if (a === 44100) {\n            if (!en) flow.set(K_EXP, 0);\n            else if (exp <= now) flow.set(K_EXP, m > 0 ? now + m * 60000 : 0);\n        } else flow.set(K_EXP, en && m > 0 ? now + m * 60000 : 0);\n    }\n    return true;\n};\nconst regsPdu = (fc, s, q) => {\n    logRead(fc, s, q);\n    const o = Buffer.alloc(2 + q * 2);\n    o[0] = fc; o[1] = q * 2;\n    for (let i = 0; i < q; i++) o.writeUInt16BE(rd(s + i), 2 + i * 2);\n    return o;\n};\n\n// ---- PDU afhandeling ----\nconst handle = (fc, p) => {\n    const exc = c => Buffer.from([fc | 0x80, c]);\n    const w = o => p.readUInt16BE(o);\n    switch (fc) {\n        case 3: case 4: {\n            if (p.length !== 5) return exc(3);\n            const s = w(1), q = w(3);\n            if (q < 1 || q > 125 || s + q > 65536) return exc(3);\n            return regsPdu(fc, s, q);\n        }\n        case 1: case 2: {\n            if (p.length !== 5) return exc(3);\n            const s = w(1), q = w(3);\n            if (q < 1 || q > 2000 || s + q > 65536) return exc(3);\n            const o = Buffer.alloc(2 + Math.ceil(q / 8));\n            o[0] = fc; o[1] = o.length - 2;\n            for (let i = 0; i < q; i++) if (C[s + i]) o[2 + (i >> 3)] |= 1 << (i & 7);\n            return o;\n        }\n        case 5: {\n            if (p.length !== 5) return exc(3);\n            const a = w(1), x = w(3);\n            if (x !== 0 && x !== 0xFF00) return exc(3);\n            C[a] = x ? 1 : 0;\n            logWrite(5, a, 1, [C[a]], false);\n            return Buffer.from(p);\n        }\n        case 6: {\n            if (p.length !== 5) return exc(3);\n            const a = w(1), x = w(3);\n            logWrite(6, a, 1, [x], !wr(a, x));\n            return Buffer.from(p);\n        }\n        case 15: {\n            if (p.length < 6) return exc(3);\n            const s = w(1), q = w(3), bc = p[5];\n            if (q < 1 || q > 1968 || s + q > 65536 || bc !== Math.ceil(q / 8) || p.length !== 6 + bc) return exc(3);\n            const vals = [];\n            for (let i = 0; i < q; i++) { const b = (p[6 + (i >> 3)] >> (i & 7)) & 1; C[s + i] = b; vals.push(b); }\n            logWrite(15, s, q, vals, false);\n            return Buffer.from(p.subarray(0, 5));\n        }\n        case 16: {\n            if (p.length < 6) return exc(3);\n            const s = w(1), q = w(3), bc = p[5];\n            if (q < 1 || q > 123 || s + q > 65536 || bc !== q * 2 || p.length !== 6 + bc) return exc(3);\n            const vals = []; let pr = false;\n            for (let i = 0; i < q; i++) {\n                const x = p.readUInt16BE(6 + i * 2);\n                vals.push(x);\n                if (!wr(s + i, x)) pr = true;\n            }\n            logWrite(16, s, q, vals, pr);\n            return Buffer.from(p.subarray(0, 5));\n        }\n        case 22: {\n            if (p.length !== 7) return exc(3);\n            const a = w(1), am = w(3), om = w(5);\n            const x = ((rd(a) & am) | (om & ~am)) & 0xFFFF;\n            logWrite(22, a, 1, [x], !wr(a, x));\n            return Buffer.from(p);\n        }\n        case 23: {\n            if (p.length < 10) return exc(3);\n            const rs = w(1), rq = w(3), ws = w(5), wq = w(7), bc = p[9];\n            if (rq < 1 || rq > 125 || rs + rq > 65536 || wq < 1 || wq > 121 || ws + wq > 65536 ||\n                bc !== wq * 2 || p.length !== 10 + bc) return exc(3);\n            const vals = []; let pr = false;\n            for (let i = 0; i < wq; i++) {\n                const x = p.readUInt16BE(10 + i * 2);\n                vals.push(x);\n                if (!wr(ws + i, x)) pr = true;\n            }\n            logWrite(23, ws, wq, vals, pr);\n            return regsPdu(23, rs, rq);\n        }\n        case 8: return Buffer.from(p);\n        case 17: {\n            const id = Buffer.from(model, \"ascii\");\n            return Buffer.concat([Buffer.from([17, id.length + 1]), id, Buffer.from([0xFF])]);\n        }\n        case 43: {\n            if (p.length < 4 || p[1] !== 14) return exc(1);\n            const objs = [\"Ginlong\", model, \"1.0\"];\n            const parts = [Buffer.from([43, 14, 1, 1, 0, 0, objs.length])];\n            objs.forEach((s, i) => parts.push(Buffer.from([i, s.length]), Buffer.from(s, \"ascii\")));\n            return Buffer.concat(parts);\n        }\n        default: return exc(1);\n    }\n};\n\n// ---- Modbus TCP frames ----\nconst out = [];\nwhile (rx.length >= 7) {\n    const len = rx.readUInt16BE(4);\n    if (rx.readUInt16BE(2) !== 0 || len < 2 || len > 254) { rx = rx.subarray(1); continue; }   // hersynchroniseren\n    if (rx.length < 6 + len) break;\n    const f = rx.subarray(0, 6 + len);\n    rx = rx.subarray(6 + len);\n    const pdu = handle(f[7], f.subarray(7));\n    const o = Buffer.alloc(7 + pdu.length);\n    f.copy(o, 0, 0, 2);\n    o.writeUInt16BE(1 + pdu.length, 4);\n    o[6] = f[6];\n    pdu.copy(o, 7);\n    out.push({ payload: o, _session: msg._session });\n}\nif (rx.length > 0 && rx.length <= 259 && Object.keys(pend).length < 16) pend[peer] = { b: Buffer.from(rx), t: now };\ncontext.set(\"pend\", pend);\n\nif (out.length && now - (context.get(\"st\") || 0) > 10000) {\n    context.set(\"st\", now);\n    node.status({ fill: \"green\", shape: \"dot\", text: model + \" | requests \" + L.rn + \" | writes \" + L.wn });\n}\nreturn [out];\n",
         "outputs": 1,
@@ -53,14 +53,14 @@
         "y": 90,
         "wires": [
             [
-                "9abda4b7944c793d"
+                "1173ed799df44bc2"
             ]
         ]
     },
     {
-        "id": "9abda4b7944c793d",
+        "id": "1173ed799df44bc2",
         "type": "tcp out",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Reply to Tibber client",
         "host": "",
         "port": "",
@@ -72,9 +72,9 @@
         "wires": []
     },
     {
-        "id": "5b9b269f1577646e",
+        "id": "0124144dd69cbe0f",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Metingen → cache (elke 5 s afgeleid door Build)",
         "info": "",
         "x": 230,
@@ -82,9 +82,9 @@
         "wires": []
     },
     {
-        "id": "013d49860ea78206",
+        "id": "aa3a5ea659671b9a",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.grid/0",
         "path": "/Ac/Power",
@@ -110,14 +110,14 @@
         "y": 220,
         "wires": [
             [
-                "cc46b1f81d651911"
+                "669d1bd9be64ad39"
             ]
         ]
     },
     {
-        "id": "cc46b1f81d651911",
+        "id": "669d1bd9be64ad39",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag gridTotal",
         "rules": [
             {
@@ -137,14 +137,14 @@
         "y": 220,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "f8c1bc3a87730a42",
+        "id": "a5f86e3121c85c3e",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.battery/512",
         "path": "/Dc/0/Power",
@@ -169,14 +169,14 @@
         "y": 260,
         "wires": [
             [
-                "375c5bcf66daca58"
+                "d96c202388cb1781"
             ]
         ]
     },
     {
-        "id": "375c5bcf66daca58",
+        "id": "d96c202388cb1781",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag batteryW",
         "rules": [
             {
@@ -196,14 +196,14 @@
         "y": 260,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "047a949840f10bf8",
+        "id": "6fb56d9f7cf91ee5",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Voltage",
@@ -229,14 +229,14 @@
         "y": 300,
         "wires": [
             [
-                "ec6aaa337f44e232"
+                "0a1d0836f93b35e6"
             ]
         ]
     },
     {
-        "id": "ec6aaa337f44e232",
+        "id": "0a1d0836f93b35e6",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag batteryV",
         "rules": [
             {
@@ -256,14 +256,14 @@
         "y": 300,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "e4673fba8a079e77",
+        "id": "f182bb3b7805ab1e",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Capacity",
@@ -288,14 +288,14 @@
         "y": 340,
         "wires": [
             [
-                "fa11550864c9b450"
+                "42ad029e6cb18707"
             ]
         ]
     },
     {
-        "id": "fa11550864c9b450",
+        "id": "42ad029e6cb18707",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag batteryCap",
         "rules": [
             {
@@ -315,14 +315,14 @@
         "y": 340,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "2cfb8e4334859116",
+        "id": "de59d565643cc230",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Dc/Battery/Soc",
@@ -347,14 +347,14 @@
         "y": 380,
         "wires": [
             [
-                "1568128266278577"
+                "7ce3cb48475fd84a"
             ]
         ]
     },
     {
-        "id": "1568128266278577",
+        "id": "7ce3cb48475fd84a",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag batterySoc",
         "rules": [
             {
@@ -374,14 +374,14 @@
         "y": 380,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "d4eb46b9728fafa8",
+        "id": "e23403bb2179aef9",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/20",
         "path": "/Ac/Power",
@@ -406,14 +406,14 @@
         "y": 420,
         "wires": [
             [
-                "c760769c40072862"
+                "ec35bc1ec87cec12"
             ]
         ]
     },
     {
-        "id": "c760769c40072862",
+        "id": "ec35bc1ec87cec12",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag pvAC1",
         "rules": [
             {
@@ -433,14 +433,14 @@
         "y": 420,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "8f5b25505550b55a",
+        "id": "effdee9e8e8615c2",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/21",
         "path": "/Ac/Power",
@@ -465,14 +465,14 @@
         "y": 460,
         "wires": [
             [
-                "7f79575aac130766"
+                "c1a31c2510a70f8e"
             ]
         ]
     },
     {
-        "id": "7f79575aac130766",
+        "id": "c1a31c2510a70f8e",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag pvAC2",
         "rules": [
             {
@@ -492,14 +492,14 @@
         "y": 460,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "f65d4a42581732d9",
+        "id": "b8035d03d838246c",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/277",
         "path": "/Yield/Power",
@@ -524,14 +524,14 @@
         "y": 500,
         "wires": [
             [
-                "38ad4e8e315de770"
+                "1f1cd76e57723bb8"
             ]
         ]
     },
     {
-        "id": "38ad4e8e315de770",
+        "id": "1f1cd76e57723bb8",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag pvDC1",
         "rules": [
             {
@@ -551,14 +551,14 @@
         "y": 500,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "ac6e431353360966",
+        "id": "c0563c5d42e40ab7",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/278",
         "path": "/Yield/Power",
@@ -583,14 +583,14 @@
         "y": 540,
         "wires": [
             [
-                "7dfa7f73dc3f7b2a"
+                "32d95ab671758659"
             ]
         ]
     },
     {
-        "id": "7dfa7f73dc3f7b2a",
+        "id": "32d95ab671758659",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag pvDC2",
         "rules": [
             {
@@ -610,14 +610,14 @@
         "y": 540,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "49ea583564368e49",
+        "id": "2fdcb2984700f374",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/20",
         "path": "/Ac/Energy/Forward",
@@ -642,14 +642,14 @@
         "y": 580,
         "wires": [
             [
-                "c88dab8660e9eec8"
+                "4573c2b1aae8491f"
             ]
         ]
     },
     {
-        "id": "c88dab8660e9eec8",
+        "id": "4573c2b1aae8491f",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag energyAC1",
         "rules": [
             {
@@ -669,14 +669,14 @@
         "y": 580,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "2a33cd51938ad5a9",
+        "id": "77fce4b783051b58",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.pvinverter/21",
         "path": "/Ac/Energy/Forward",
@@ -701,14 +701,14 @@
         "y": 620,
         "wires": [
             [
-                "5f8bcbc8ad5a2577"
+                "75110d51e8119aa9"
             ]
         ]
     },
     {
-        "id": "5f8bcbc8ad5a2577",
+        "id": "75110d51e8119aa9",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag energyAC2",
         "rules": [
             {
@@ -728,14 +728,14 @@
         "y": 620,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "e3d45d5e3d55023e",
+        "id": "3ebb3592b1bca019",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/277",
         "path": "/Yield/System",
@@ -760,14 +760,14 @@
         "y": 660,
         "wires": [
             [
-                "23578371b31884a6"
+                "359f29d43c36fb90"
             ]
         ]
     },
     {
-        "id": "23578371b31884a6",
+        "id": "359f29d43c36fb90",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag energyDC1",
         "rules": [
             {
@@ -787,14 +787,14 @@
         "y": 660,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "c13a3e4e995388c3",
+        "id": "57656dbbd439c080",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.solarcharger/278",
         "path": "/Yield/System",
@@ -819,14 +819,14 @@
         "y": 700,
         "wires": [
             [
-                "a5b2b0adea1a6d39"
+                "da11ca27646b06c7"
             ]
         ]
     },
     {
-        "id": "a5b2b0adea1a6d39",
+        "id": "da11ca27646b06c7",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag energyDC2",
         "rules": [
             {
@@ -846,14 +846,14 @@
         "y": 700,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "f07044bcf9a72e0f",
+        "id": "a893bcd45210a2db",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L1/Power",
@@ -878,14 +878,14 @@
         "y": 740,
         "wires": [
             [
-                "38d0ea1d608e1fb0"
+                "03b1feced43dd25c"
             ]
         ]
     },
     {
-        "id": "38d0ea1d608e1fb0",
+        "id": "03b1feced43dd25c",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag ConsumL1",
         "rules": [
             {
@@ -905,14 +905,14 @@
         "y": 740,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "4b6569f7d1c4c4cd",
+        "id": "cfdc488cbe22a7ba",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L2/Power",
@@ -937,14 +937,14 @@
         "y": 780,
         "wires": [
             [
-                "b32d6a02d87d1010"
+                "cadc2cde0d91b215"
             ]
         ]
     },
     {
-        "id": "b32d6a02d87d1010",
+        "id": "cadc2cde0d91b215",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag ConsumL2",
         "rules": [
             {
@@ -964,14 +964,14 @@
         "y": 780,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "c623bf831fc54a8a",
+        "id": "39b01d84b9c94490",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.system",
         "path": "/Ac/Consumption/L3/Power",
@@ -996,14 +996,14 @@
         "y": 820,
         "wires": [
             [
-                "1326c8f6aad8fe98"
+                "5d122e9461a6c2c9"
             ]
         ]
     },
     {
-        "id": "1326c8f6aad8fe98",
+        "id": "5d122e9461a6c2c9",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag ConsumL3",
         "rules": [
             {
@@ -1023,14 +1023,14 @@
         "y": 820,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "0571c46a38233100",
+        "id": "71fa53a9cb2dfc31",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.battery/512",
         "path": "/Soh",
@@ -1055,14 +1055,14 @@
         "y": 860,
         "wires": [
             [
-                "d1fc33d76344b08c"
+                "d0b5f254dbbf7d70"
             ]
         ]
     },
     {
-        "id": "d1fc33d76344b08c",
+        "id": "d0b5f254dbbf7d70",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag SOH",
         "rules": [
             {
@@ -1082,14 +1082,14 @@
         "y": 860,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "58b17e9dc09eb526",
+        "id": "3dbac57d9c889a6e",
         "type": "victron-input-ess",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
@@ -1118,14 +1118,14 @@
         "y": 900,
         "wires": [
             [
-                "d98c93a08e768c8c"
+                "b674e9793d5a1680"
             ]
         ]
     },
     {
-        "id": "d98c93a08e768c8c",
+        "id": "b674e9793d5a1680",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag MinSOC",
         "rules": [
             {
@@ -1145,14 +1145,14 @@
         "y": 900,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "bcc3937afd665acf",
+        "id": "8870059242894353",
         "type": "victron-input-settings",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/SystemSetup/SystemName",
@@ -1181,14 +1181,14 @@
         "y": 940,
         "wires": [
             [
-                "321ac99c6f10f6a3"
+                "be6101d2c876890f"
             ]
         ]
     },
     {
-        "id": "321ac99c6f10f6a3",
+        "id": "be6101d2c876890f",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag systemname",
         "rules": [
             {
@@ -1208,14 +1208,14 @@
         "y": 940,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "fee6d40a2e8d4265",
+        "id": "1fc3faaef4c66a16",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Cache",
         "func": "// Cache: bewaart ruwe metingen als [waarde, tijdstip] en de instellingen.\n// Afgeleide waarden worden niet per bericht berekend maar elke 5 s door \"Build register map\".\n\nconst t = msg.topic;\nlet v = msg.payload;\n\nif (v !== null && typeof v === \"object\") v = v.value;\n\nif (t === \"systemname\") {\n    const s = String(v ?? \"\").trim();\n    if (s) flow.set(\"solis_systemname\", s);\n    return null;\n}\n\nif (v === null || v === undefined || v === \"\" || !Number.isFinite(Number(v))) return null;\n\nv = Number(v);\n\nif (t === \"phase\") {\n    if (v === 1) {\n        flow.set(\"solis_phase_type\", 2030);\n    } else if (v === 3) {\n        flow.set(\"solis_phase_type\", 2050);\n    } else {\n        node.warn(\"Ongeldige phase-waarde ontvangen: \" + v + \". Verwacht 1 of 3.\");\n    }\n} else if (t === \"RatedPower\") {\n    if (v >= 0 && v <= 655350) flow.set(\"solis_rated_power\", Math.round(v / 10));\n} else if (t === \"MinSOC\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_min_soc\", v);\n} else if (t === \"SOH\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_battery_soh\", v);\n} else if (t === \"AcInputLimit\") {\n    flow.set(\"solis_ac_input_limit\", v);\n} else if (t === \"AcExportLimit\") {\n    flow.set(\"solis_ac_export_limit\", v);\n} else {\n    const raw = flow.get(\"solis_raw\") || {};\n    raw[t] = [v, Date.now()];\n    flow.set(\"solis_raw\", raw);\n}\n\nreturn null;",
         "outputs": 0,
@@ -1229,9 +1229,9 @@
         "wires": []
     },
     {
-        "id": "b9874eb6eef38b70",
+        "id": "6c5daefce5f26b53",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Build (5 s)",
         "props": [
             {
@@ -1249,14 +1249,14 @@
         "y": 320,
         "wires": [
             [
-                "f0d24e2d40fc9d1a"
+                "14ca9ab916541647"
             ]
         ]
     },
     {
-        "id": "f0d24e2d40fc9d1a",
+        "id": "14ca9ab916541647",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Build register map",
         "func": "\n// Build register map: elke 5 s. Zet alle Solis-registers klaar in flow \"solis_regs\"\n// en de meetwaarden in \"solis_view\". Eén bron van waarheid voor beide.\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst get = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = (keys, all) => {\n    let s = 0, n = 0;\n    for (const k of keys) {\n        const v = get(k);\n        if (v !== null) {\n            s += v;\n            n++;\n        }\n    }\n    return n && (!all || n === keys.length) ? s : null;\n};\n\nconst u16 = v => Math.max(0, Math.min(65535, Math.round(Number(v) || 0)));\n\nconst pv   = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"], false);\nconst grid = get(\"gridTotal\");\nconst bat  = get(\"batteryW\");\nconst soc  = get(\"batterySoc\");\nconst volt = get(\"batteryV\");\nconst cap  = get(\"batteryCap\");\n\nlet load = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"], false);\nif (load !== null) load = Math.max(0, load);\n\n// Levensduurteller\nlet kwh = sum([\"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\"], false);\nif (kwh === null) {\n    kwh = flow.get(\"solis_kwh_last\") || 0;\n} else {\n    flow.set(\"solis_kwh_last\", kwh);\n}\n\nconst R = {};\n\n// Identificatie en firmware\nR[33000] = 0;    // Product model number\nR[33001] = 15;   // DSP firmware major\nR[33002] = 79;   // HMI firmware major\nR[33003] = 0;    // Protocol version (voorlopige simulatie)\nR[33021] = 162;  // DSP firmware subversion\nR[33069] = 3;    // HMI firmware subversion\nR[33070] = 0;    // Warning / fault: geen fout gesimuleerd\n\nconst u32 = (a, v) => {\n    const n = Math.max(0, Math.min(4294967295, Math.round(Number(v) || 0)));\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\nconst s32 = (a, v) => {\n    let n = Math.max(-2147483648, Math.min(2147483647, Math.round(Number(v) || 0)));\n    if (n < 0) n += 4294967296;\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\n// Identificatie op basis van MAC-adres eth0\nconst serial = String(flow.get(\"solis_serial\") || \"S2WLSTFAKE001\").slice(0, 32);\n\nconst ser = Buffer.alloc(32);\nser.write(serial, \"ascii\");\n\nfor (let i = 0; i < 16; i++) {\n    R[33004 + i] = ser.readUInt16BE(i * 2);\n}\n\n// Overige registers\nu32(33029, kwh);\nu32(33057, pv || 0);\nR[33067] = u16(flow.get(\"solis_rated_power\"));\n\nR[33121] = bat !== null && soc !== null ? 1 : 0;\nR[33135] = bat !== null && bat < 0 ? 1 : 0;\nR[33139] = u16(soc || 0);\nR[33140] = u16(flow.get(\"solis_battery_soh\") ?? 100);\nR[33141] = u16((volt || 0) * 100);\n\nu32(33146, load || 0);\ns32(33149, bat || 0);\ns32(33263, -(grid || 0));\n\nR[35000] = Number(flow.get(\"solis_phase_type\")) === 2030 ? 2030 : 2050;\nR[43010] = 100;\nR[43011] = u16(flow.get(\"solis_min_soc\") ?? 10);\nR[43019] = u16(cap || 0);\n\n// Opslaan\nflow.set(\"solis_regs\", R);\nflow.set(\"solis_view\", {\n    pv, grid, bat, soc, volt, cap, load, kwh, serial\n});\n\nreturn null;\n",
         "outputs": 0,
@@ -1270,9 +1270,9 @@
         "wires": []
     },
     {
-        "id": "016760f662a091c6",
+        "id": "85965fbbb180df48",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tibber → Victron ESS regeling",
         "info": "",
         "x": 1150,
@@ -1280,9 +1280,9 @@
         "wires": []
     },
     {
-        "id": "4fab911f5513d555",
+        "id": "df3444c847df3de6",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "refresh (1 s)",
         "props": [
             {
@@ -1300,16 +1300,16 @@
         "y": 220,
         "wires": [
             [
-                "9f433973337b854b"
+                "3f670c546b5e2375"
             ]
         ]
     },
     {
-        "id": "9f433973337b854b",
+        "id": "3f670c546b5e2375",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tibber Battery Control – Victron ESS",
-        "func": "\n// Tibber Battery Control -> Victron ESS\n// Automatische PI-schaling op basis van RatedPower.\n// Automatische Peak Shaving-begrenzing op basis van Victron.\n// Aantal fasen automatisch bepaald via solis_phase_type.\n// PI-berekening iedere seconde.\n// Grid-setpoint iedere 2 seconden versturen, ook bij identieke waarden.\n// Heartbeat: twee berichten van -1 W, 2 seconden uit elkaar.\n// Na 4 seconden het oorspronkelijke setpoint herstellen.\n// Node-status toont de laatst aangeboden uitgangswaarde.\n// Dashboardstatus wordt opgeslagen in solis_control_view.\n// OFF: Grid-setpoint override clear (null).\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nconst KP = 0.60, KI = 0.015, DEADBAND = 25;\n\nconst OUTPUT_INTERVAL_MS = 2000;\nconst HEARTBEAT_MS = 30000;\nconst HEARTBEAT_RESTORE_MS = 4000;\nconst MAX_AGE = 30000;\n\nconst AC_VOLTAGE = 230;\n\n// Automatisch aantal fasen bepalen\n// 2030 = 1 fase, 2050 = 3 fasen\nconst phaseType = Number(flow.get(\"solis_phase_type\")) || 2050;\nconst PHASES = phaseType === 2030 ? 1 : 3;\n\n// RatedPower: opgeslagen in eenheden van 0,1 W\nconst ratedRaw = Number(flow.get(\"solis_rated_power\")) || 0;\nconst ratedW = ratedRaw > 0 ? ratedRaw * 10 : 0;\n\n// Schaalfactor: 60 kW = basis\nconst scale = ratedW > 0 ? ratedW / 60000 : 1;\n\n// Automatisch geschaalde begrenzingen\nconst MAX_INTEGRAL = ratedW > 0\n    ? Math.round(7000 * scale) : 7000;\n\nconst MAX_CORRECTION = ratedW > 0\n    ? Math.round(120000 * scale) : 12000;\n\nconst MAX_SETPOINT = ratedW > 0\n    ? Math.round(120000 * scale) : 35000;\n\nconst MAX_STEP = ratedW > 0\n    ? Math.max(100, Math.round(3000 * scale)) : 3000;\n\nconst now = Date.now();\nconst regs = flow.get(\"solis_virtual_registers\") || {};\nconst last = context.get(\"last\") || {};\n\n// --------------------------------------------------\n// DASHBOARDSTATUS OPSLAAN\n// --------------------------------------------------\n\nconst saveControlView = data => {\n    flow.set(\"solis_control_view\", {\n        ...data,\n        timestamp: now\n    });\n};\n\n// --------------------------------------------------\n// VICTRON PEAK SHAVING LIMIETEN\n// Instellingen zijn per fase in ampère.\n// 0 of ontbrekend = geen actieve begrenzing.\n// --------------------------------------------------\n\nconst inputLimitA = Number(flow.get(\"solis_ac_input_limit\"));\nconst exportLimitA = Number(flow.get(\"solis_ac_export_limit\"));\n\nconst validInputLimit = Number.isFinite(inputLimitA) && inputLimitA > 0;\nconst validExportLimit = Number.isFinite(exportLimitA) && exportLimitA > 0;\n\nconst peakImportW = validInputLimit\n    ? Math.round(inputLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\nconst peakExportW = validExportLimit\n    ? Math.round(exportLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\n// Effectieve grenzen: nooit ruimer dan MAX_SETPOINT.\nconst maxGridImportW = Math.min(MAX_SETPOINT, peakImportW);\nconst maxGridExportW = Math.min(MAX_SETPOINT, peakExportW);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nconst saveLast = () => context.set(\"last\", last);\n\nconst send = (k, v) => {\n    if (last[k] === v) return null;\n    last[k] = v;\n    saveLast();\n    return { payload: v };\n};\n\nconst sendObj = (k, o) => {\n    const s = JSON.stringify(o);\n    if (last[k] === s) return null;\n    last[k] = s;\n    saveLast();\n    return { payload: o };\n};\n\n// --------------------------------------------------\n// GRID SETPOINT + 2 SEC OUTPUT INTERVAL + HEARTBEAT\n// --------------------------------------------------\n\nconst sendSP = v => {\n\n    const changed = last.sp !== v;\n\n    if (changed) {\n        last.sp = v;\n        last.spPulseActive = false;\n        last.spPulseCount = 0;\n        last.spHeartbeatT = now;\n\n        saveLast();\n    }\n\n    // HEARTBEAT ACTIEF\n    if (last.spPulseActive) {\n\n        const pulseElapsed = now - last.spPulseT;\n\n        if (pulseElapsed >= HEARTBEAT_RESTORE_MS) {\n\n            last.spPulseActive = false;\n            last.spPulseCount = 0;\n            last.spSent = v;\n            last.spSendT = now;\n            last.spHeartbeatT = now;\n\n            saveLast();\n\n            return { payload: v };\n        }\n\n        if (\n            last.spPulseCount === 1 &&\n            pulseElapsed >= OUTPUT_INTERVAL_MS\n        ) {\n            last.spPulseCount = 2;\n            last.spSent = v - 1;\n            last.spSendT = now;\n\n            saveLast();\n\n            return { payload: v - 1 };\n        }\n\n        return null;\n    }\n\n    // NORMALE OUTPUT: IEDERE 2 SECONDEN\n    if (\n        now - (last.spSendT || 0) < OUTPUT_INTERVAL_MS\n    ) {\n        return null;\n    }\n\n    // HEARTBEAT STARTEN NA 30 SECONDEN ONGEWIJZIGD\n    if (\n        last.spHeartbeatT &&\n        now - last.spHeartbeatT >= HEARTBEAT_MS\n    ) {\n        last.spPulseActive = true;\n        last.spPulseCount = 1;\n        last.spPulseT = now;\n        last.spSent = v - 1;\n        last.spSendT = now;\n\n        saveLast();\n\n        return { payload: v - 1 };\n    }\n\n    // NORMAAL SETPOINT VERSTUREN\n    last.spSent = v;\n    last.spSendT = now;\n\n    if (!last.spHeartbeatT) {\n        last.spHeartbeatT = now;\n    }\n\n    saveLast();\n\n    return { payload: v };\n};\n\n// Override wissen bij OFF\nconst clearSP = () => {\n\n    if (last.sp === null) return null;\n\n    last.sp = null;\n    last.spSent = null;\n    last.spT = now;\n    last.spSendT = now;\n    last.spHeartbeatT = now;\n\n    last.spPulseActive = false;\n    last.spPulseCount = 0;\n\n    saveLast();\n\n    return { payload: null };\n};\n\n// --------------------------------------------------\n// NODE STATUS\n// --------------------------------------------------\n\nconst setStatus = (fill, shape, text) => {\n    node.status({ fill, shape, text });\n};\n\n// --------------------------------------------------\n// SCHAKELAAR\n// --------------------------------------------------\n\nlet enabled = flow.get(\"solis_victron_control_enabled\") === true;\n\nif (msg.topic === \"control_enable\") {\n    const v = Number(msg.payload);\n    if (v !== 0 && v !== 1) return null;\n\n    enabled = v === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// Pas regelen als opgeslagen status is teruggelezen\nif (!flow.get(\"solis_ready\")) return null;\n\n// --------------------------------------------------\n// TIBBER REMOTE DISPATCH + FAILSAFE\n// --------------------------------------------------\n\nlet exp = Number(flow.get(\"solis_dispatch_expires\")) || 0;\n\n// Timer verlopen: Remote Dispatch uitschakelen\nif (regs[44100] === 1 && exp > 0 && exp <= now) {\n    regs[44100] = 0;\n    flow.set(\"solis_virtual_registers\", regs);\n    flow.set(\"solis_dispatch_expires\", 0);\n    flow.set(\"solis_pi\", null);\n    exp = 0;\n}\n\n// Tibber actief?\nconst tibber =\n    regs[44100] === 1 &&\n    regs[44105] === 2 &&\n    (exp === 0 || exp > now);\n\n// 44108 bits 4-5: Grid Charge\nconst grid = tibber ? (Number(regs[44108]) >> 4) & 3 : 1;\n\nif (grid === 1 || grid === 2) {\n    flow.set(\"solis_disable_charge\", grid - 1);\n}\n\nconst disableCharge =\n    Number(flow.get(\"solis_disable_charge\")) === 1 ? 1 : 0;\n\n// --------------------------------------------------\n// TIBBER VERZOEK: 44106 / 44107\n// Signed 32-bit, eenheid 10 W\n// --------------------------------------------------\n\nlet r32 = (regs[44106] || 0) * 65536 + (regs[44107] || 0);\n\nif (r32 >= 2147483648) r32 -= 4294967296;\n\nconst request = r32 * 10;\n\n// --------------------------------------------------\n// INDICATOR MODBUS POWER ASK\n// --------------------------------------------------\n\nlet watts = 0, unit;\n\nif (enabled && tibber) {\n    watts = request;\n    unit = grid === 1\n        ? \"W Grid Charge ON\"\n        : (grid === 0 || grid === 2)\n            ? \"W Grid Charge OFF\"\n            : \"W Grid Charge unknown\";\n} else {\n    unit = \" Contr. \" + (enabled ? \"ON\" : \"OFF\") +\n        \" | ext. Contr. \" + (tibber ? \"ON\" : \"OFF\");\n}\n\nconst ind = sendObj(\"ind\", {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n});\n\n// --------------------------------------------------\n// UIT OF GEEN TIBBER\n// --------------------------------------------------\n\nif (!enabled || !tibber) {\n\n    flow.set(\"solis_pi\", null);\n\n    const clearMsg = clearSP();\n\n    const offStatus =\n        (enabled ? \"Control ON, geen Tibber\" : \"OFF\") +\n        \" | override CLEAR\";\n\n    setStatus(\"grey\", \"ring\", offStatus);\n\n    saveControlView({\n        state: enabled ? \"Geen Tibber\" : \"OFF\",\n        enabled,\n        tibber,\n        request: null,\n        batteryW: null,\n        surplus: null,\n        gridSetpoint: null,\n        outputSetpoint: null,\n        heartbeat: false,\n        phases: PHASES,\n        maxGridImportW,\n        maxGridExportW,\n        ratedW,\n        maxCorrection: MAX_CORRECTION,\n        disableCharge\n    });\n\n    return [\n        send(\"dess\", 1),\n        clearMsg,\n        ind\n    ];\n}\n\n// --------------------------------------------------\n// ACTUELE MEETWAARDEN\n// --------------------------------------------------\n\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst g = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = ks => {\n    let s = null;\n\n    for (const k of ks) {\n        const v = g(k);\n        if (v !== null) s = (s || 0) + v;\n    }\n\n    return s;\n};\n\nconst pvW = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"]);\nconst loadW = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"]);\nconst homeW = loadW === null ? null : Math.max(0, loadW);\nconst batW = g(\"batteryW\");\n\nif (pvW === null || homeW === null) {\n\n    setStatus(\"yellow\", \"ring\", \"Tibber wacht op actuele PV- en huisdata\");\n\n    saveControlView({\n        state: \"Wacht op meetgegevens\",\n        enabled,\n        tibber,\n        request,\n        batteryW: batW,\n        pvW,\n        homeW,\n        surplus: null,\n        gridSetpoint: null,\n        outputSetpoint: last.spSent ?? null,\n        heartbeat: !!last.spPulseActive,\n        phases: PHASES,\n        maxGridImportW,\n        maxGridExportW,\n        ratedW,\n        maxCorrection: MAX_CORRECTION,\n        disableCharge\n    });\n\n    return [null, null, ind];\n}\n\n// --------------------------------------------------\n// VERMOGENSBEGRENZING BATTERIJ\n// --------------------------------------------------\n\nconst batteryLim = ratedW > 0\n    ? ratedW\n    : MAX_SETPOINT;\n\nconst target = Math.max(\n    -batteryLim,\n    Math.min(batteryLim, request)\n);\n\n// --------------------------------------------------\n// PI REGELING OP BATTERIJVERMOGEN\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\n\nlet integral = pi.i || 0;\nlet prevT = pi.t || 0;\nlet lastOut = pi.out;\n\nif (pi.req !== target || pi.src !== \"T\") {\n    integral = 0;\n    prevT = now;\n    lastOut = null;\n}\n\n// PV-overschot\nconst surplus = Math.max(0, pvW - homeW);\n\n// DisableCharge: alleen laden met PV-overschot\nconst limited = disableCharge === 1 && target > 0;\nconst goal = limited ? Math.min(target, surplus) : target;\n\nlet corrected = goal;\nconst int0 = integral;\n\nif (batW !== null) {\n\n    let err = goal - batW;\n\n    if (Math.abs(err) < DEADBAND) err = 0;\n\n    const dt = Math.max(\n        0,\n        Math.min(15, prevT ? (now - prevT) / 1000 : 1)\n    );\n\n    const P = KP * err;\n\n    const cand = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, integral + KI * err * dt)\n    );\n\n    const c = P + cand;\n\n    // Anti-windup\n    if (\n        Math.abs(c) < MAX_CORRECTION ||\n        (c > MAX_CORRECTION && err < 0) ||\n        (c < -MAX_CORRECTION && err > 0)\n    ) {\n        integral = cand;\n    }\n\n    corrected = goal + Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, P + integral)\n    );\n}\n\n// --------------------------------------------------\n// CORRECTIE NIET OP RATEDPOWER AFKAPPEN\n// --------------------------------------------------\n\ncorrected = Math.round(corrected);\n\n// DisableCharge begrenzing\nif (limited) {\n\n    const u = corrected;\n\n    corrected = Math.max(\n        0,\n        Math.min(surplus, corrected)\n    );\n\n    if (corrected !== u) integral = int0;\n}\n\ncorrected = Math.round(corrected);\n\n// --------------------------------------------------\n// VICTRON GRID SETPOINT\n// + = import\n// - = export\n// --------------------------------------------------\n\nlet sp = homeW - pvW + corrected;\n\n// Eerst begrenzen op de bestaande MAX_SETPOINT.\nsp = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, sp)\n);\n\n// Maximaal toegestane stap per seconde in de PI-berekening.\nif (lastOut !== null && lastOut !== undefined) {\n    sp = lastOut + Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, sp - lastOut)\n    );\n}\n\n// Peak Shaving begrenzing.\n// Heeft voorrang op MAX_STEP als de Victron-limiet lager wordt.\nsp = Math.max(\n    -maxGridExportW,\n    Math.min(maxGridImportW, sp)\n);\n\nsp = Math.round(sp);\n\n// --------------------------------------------------\n// PI STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_pi\", {\n    i: integral,\n    req: target,\n    src: \"T\",\n    t: now,\n    out: sp\n});\n\n// --------------------------------------------------\n// GRID OUTPUT VERZENDEN\n// --------------------------------------------------\n\nconst spMsg = sendSP(sp);\nconst outputSP = last.spSent;\n\n// --------------------------------------------------\n// DASHBOARDSTATUS OPSLAAN\n// --------------------------------------------------\n\nsaveControlView({\n    state: \"Actief\",\n    enabled,\n    tibber,\n    request,\n    batteryW: batW,\n    pvW,\n    homeW,\n    surplus,\n    target,\n    goal,\n    corrected,\n    gridSetpoint: sp,\n    outputSetpoint: outputSP,\n    heartbeat: !!last.spPulseActive,\n    heartbeatCount: last.spPulseCount || 0,\n    phases: PHASES,\n    maxGridImportW,\n    maxGridExportW,\n    ratedW,\n    maxCorrection: MAX_CORRECTION,\n    maxSetpoint: MAX_SETPOINT,\n    maxStep: MAX_STEP,\n    disableCharge,\n    gridChargeMode: grid\n});\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nsetStatus(\n    batW !== null ? \"green\" : \"yellow\",\n    batW !== null ? \"dot\" : \"ring\",\n\n    \"Tibber \" + Math.round(request) + \" W\" +\n    \" | accu \" + (batW !== null ? Math.round(batW) + \" W\" : \"GEEN FEEDBACK\") +\n    \" | PV-overschot \" + Math.round(surplus) + \" W\" +\n    \" | gridsetpoint \" + (\n        outputSP !== null && outputSP !== undefined\n            ? Math.round(outputSP) + \" W\"\n            : \"CLEAR\"\n    ) +\n    (last.spPulseActive ? \" | HEARTBEAT\" : \"\") +\n    \" | Peak \" + PHASES + \"F\" +\n    \" import \" + Math.round(maxGridImportW) + \" W\" +\n    \" export \" + Math.round(maxGridExportW) + \" W\" +\n    \" | RatedPower \" + Math.round(ratedW) + \" W\" +\n    \" | MAXCorrection \" + MAX_CORRECTION + \" W\" +\n    \" | DisableCharge \" + disableCharge\n);\n\nreturn [\n    send(\"dess\", 0),\n    spMsg,\n    ind\n];\n",
+        "func": "\n// Tibber Battery Control -> Victron ESS\n// Automatische PI-schaling op basis van RatedPower.\n// Automatische Peak Shaving-begrenzing op basis van Victron.\n// Aantal fasen automatisch bepaald via solis_phase_type.\n// PI-berekening iedere seconde.\n// Grid-setpoint iedere 2 seconden versturen, ook bij identieke waarden.\n// Heartbeat: twee berichten van -1 W, 2 seconden uit elkaar.\n// Na 4 seconden het oorspronkelijke setpoint herstellen.\n// Node-status toont de laatst aangeboden uitgangswaarde.\n// Dashboardstatus wordt opgeslagen in solis_control_view.\n// OFF: Grid-setpoint override clear (null).\n//\n// Verbeteringen:\n// - Integrator en correctie hebben dezelfde maximale begrenzing.\n// - Nieuw Tibber-doel reset alleen de integrator.\n// - Rampbegrenzing blijft actief bij een nieuw Tibber-doel.\n// - Zonder actuele BMS-feedback wordt het laatste setpoint vastgehouden.\n// - PI-regeling vergelijkt DC-doel en BMS-feedback na omzetting naar AC.\n// - Het Tibber-verzoek blijft leidend in DC; gridsetpoint wordt in AC berekend.\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nconst KP = 0.30;\nconst KI = 0.005;\nconst DEADBAND = 25;\n\n// Geschat rendement batterij <-> AC.\nconst INVERTER_EFFICIENCY = 0.90;\n\n// Omrekening tussen DC-batterijvermogen en AC-vermogen.\n// Positief = laden, negatief = ontladen.\nconst dcToAc = dcW => dcW >= 0\n    ? dcW / INVERTER_EFFICIENCY\n    : dcW * INVERTER_EFFICIENCY;\n\nconst acToDc = acW => acW >= 0\n    ? acW * INVERTER_EFFICIENCY\n    : acW / INVERTER_EFFICIENCY;\n\nconst OUTPUT_INTERVAL_MS = 2000;\nconst HEARTBEAT_MS = 30000;\nconst HEARTBEAT_RESTORE_MS = 4000;\nconst MAX_AGE = 30000;\n\nconst AC_VOLTAGE = 230;\n\n// Automatisch aantal fasen bepalen\n// 2030 = 1 fase, 2050 = 3 fasen\nconst phaseType = Number(flow.get(\"solis_phase_type\")) || 2050;\nconst PHASES = phaseType === 2030 ? 1 : 3;\n\n// RatedPower: opgeslagen in eenheden van 0,1 W\nconst ratedRaw = Number(flow.get(\"solis_rated_power\")) || 0;\nconst ratedW = ratedRaw > 0 ? ratedRaw * 10 : 0;\n\n// Schaalfactor: 60 kW = basis\nconst scale = ratedW > 0 ? ratedW / 60000 : 1;\n\n// Automatisch geschaalde begrenzingen\nconst MAX_INTEGRAL = ratedW > 0\n    ? Math.round(10000 * scale) : 10000;\n\nconst MAX_CORRECTION = ratedW > 0\n    ? Math.round(10000 * scale) : 10000;\n\nconst MAX_SETPOINT = ratedW > 0\n    ? Math.round(120000 * scale) : 120000;\n\nconst MAX_STEP = ratedW > 0\n    ? Math.max(100, Math.round(500 * scale)) : 500;\n\nconst now = Date.now();\nconst regs = flow.get(\"solis_virtual_registers\") || {};\nconst last = context.get(\"last\") || {};\n\n// --------------------------------------------------\n// DASHBOARDSTATUS OPSLAAN\n// --------------------------------------------------\n\nconst saveControlView = data => {\n    flow.set(\"solis_control_view\", {\n        ...data,\n        timestamp: now\n    });\n};\n\n// --------------------------------------------------\n// VICTRON PEAK SHAVING LIMIETEN\n// Instellingen zijn per fase in ampère.\n// 0 of ontbrekend = geen actieve begrenzing.\n// --------------------------------------------------\n\nconst inputLimitA = Number(flow.get(\"solis_ac_input_limit\"));\nconst exportLimitA = Number(flow.get(\"solis_ac_export_limit\"));\n\nconst validInputLimit = Number.isFinite(inputLimitA) && inputLimitA > 0;\nconst validExportLimit = Number.isFinite(exportLimitA) && exportLimitA > 0;\n\nconst peakImportW = validInputLimit\n    ? Math.round(inputLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\nconst peakExportW = validExportLimit\n    ? Math.round(exportLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\n// Effectieve grenzen: nooit ruimer dan MAX_SETPOINT.\nconst maxGridImportW = Math.min(MAX_SETPOINT, peakImportW);\nconst maxGridExportW = Math.min(MAX_SETPOINT, peakExportW);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nconst saveLast = () => context.set(\"last\", last);\n\nconst send = (k, v) => {\n    if (last[k] === v) return null;\n\n    last[k] = v;\n    saveLast();\n\n    return { payload: v };\n};\n\nconst sendObj = (k, o) => {\n    const s = JSON.stringify(o);\n\n    if (last[k] === s) return null;\n\n    last[k] = s;\n    saveLast();\n\n    return { payload: o };\n};\n\n// --------------------------------------------------\n// GRID SETPOINT + 2 SEC OUTPUT INTERVAL + HEARTBEAT\n// --------------------------------------------------\n\nconst sendSP = v => {\n\n    const changed = last.sp !== v;\n\n    if (changed) {\n        last.sp = v;\n        last.spPulseActive = false;\n        last.spPulseCount = 0;\n        last.spHeartbeatT = now;\n\n        saveLast();\n    }\n\n    // HEARTBEAT ACTIEF\n    if (last.spPulseActive) {\n\n        const pulseElapsed = now - last.spPulseT;\n\n        if (pulseElapsed >= HEARTBEAT_RESTORE_MS) {\n\n            last.spPulseActive = false;\n            last.spPulseCount = 0;\n            last.spSent = v;\n            last.spSendT = now;\n            last.spHeartbeatT = now;\n\n            saveLast();\n\n            return { payload: v };\n        }\n\n        if (\n            last.spPulseCount === 1 &&\n            pulseElapsed >= OUTPUT_INTERVAL_MS\n        ) {\n            last.spPulseCount = 2;\n            last.spSent = v - 1;\n            last.spSendT = now;\n\n            saveLast();\n\n            return { payload: v - 1 };\n        }\n\n        return null;\n    }\n\n    // NORMALE OUTPUT: IEDERE 2 SECONDEN\n    if (\n        now - (last.spSendT || 0) < OUTPUT_INTERVAL_MS\n    ) {\n        return null;\n    }\n\n    // HEARTBEAT STARTEN NA 30 SECONDEN ONGEWIJZIGD\n    if (\n        last.spHeartbeatT &&\n        now - last.spHeartbeatT >= HEARTBEAT_MS\n    ) {\n        last.spPulseActive = true;\n        last.spPulseCount = 1;\n        last.spPulseT = now;\n        last.spSent = v - 1;\n        last.spSendT = now;\n\n        saveLast();\n\n        return { payload: v - 1 };\n    }\n\n    // NORMAAL SETPOINT VERSTUREN\n    last.spSent = v;\n    last.spSendT = now;\n\n    if (!last.spHeartbeatT) {\n        last.spHeartbeatT = now;\n    }\n\n    saveLast();\n\n    return { payload: v };\n};\n\n// Override wissen bij OFF\nconst clearSP = () => {\n\n    if (last.sp === null) return null;\n\n    last.sp = null;\n    last.spSent = null;\n    last.spT = now;\n    last.spSendT = now;\n    last.spHeartbeatT = now;\n\n    last.spPulseActive = false;\n    last.spPulseCount = 0;\n\n    saveLast();\n\n    return { payload: null };\n};\n\n// --------------------------------------------------\n// NODE STATUS\n// --------------------------------------------------\n\nconst setStatus = (fill, shape, text) => {\n    node.status({ fill, shape, text });\n};\n\n// --------------------------------------------------\n// SCHAKELAAR\n// --------------------------------------------------\n\nlet enabled = flow.get(\"solis_victron_control_enabled\") === true;\n\nif (msg.topic === \"control_enable\") {\n    const v = Number(msg.payload);\n\n    if (v !== 0 && v !== 1) return null;\n\n    enabled = v === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// Pas regelen als opgeslagen status is teruggelezen\nif (!flow.get(\"solis_ready\")) return null;\n\n// --------------------------------------------------\n// TIBBER REMOTE DISPATCH + FAILSAFE\n// --------------------------------------------------\n\nlet exp = Number(flow.get(\"solis_dispatch_expires\")) || 0;\n\n// Timer verlopen: Remote Dispatch uitschakelen\nif (regs[44100] === 1 && exp > 0 && exp <= now) {\n    regs[44100] = 0;\n    flow.set(\"solis_virtual_registers\", regs);\n    flow.set(\"solis_dispatch_expires\", 0);\n    flow.set(\"solis_pi\", null);\n    exp = 0;\n}\n\n// Tibber actief?\nconst tibber =\n    regs[44100] === 1 &&\n    regs[44105] === 2 &&\n    (exp === 0 || exp > now);\n\n// 44108 bits 4-5: Grid Charge\nconst grid = tibber ? (Number(regs[44108]) >> 4) & 3 : 1;\n\nif (grid === 1 || grid === 2) {\n    flow.set(\"solis_disable_charge\", grid - 1);\n}\n\nconst disableCharge =\n    Number(flow.get(\"solis_disable_charge\")) === 1 ? 1 : 0;\n\n// --------------------------------------------------\n// TIBBER VERZOEK: 44106 / 44107\n// Signed 32-bit, eenheid 10 W\n// --------------------------------------------------\n\nlet r32 = (regs[44106] || 0) * 65536 + (regs[44107] || 0);\n\nif (r32 >= 2147483648) r32 -= 4294967296;\n\nconst request = r32 * 10;\n\n// --------------------------------------------------\n// INDICATOR MODBUS POWER ASK\n// --------------------------------------------------\n\nlet watts = 0;\nlet unit;\n\nif (enabled && tibber) {\n    watts = request;\n    unit = grid === 1\n        ? \"W Grid Charge ON\"\n        : (grid === 0 || grid === 2)\n            ? \"W Grid Charge OFF\"\n            : \"W Grid Charge unknown\";\n} else {\n    unit = \" Contr. \" + (enabled ? \"ON\" : \"OFF\") +\n        \" | ext. Contr. \" + (tibber ? \"ON\" : \"OFF\");\n}\n\nconst ind = sendObj(\"ind\", {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n});\n\n// --------------------------------------------------\n// UIT OF GEEN TIBBER\n// --------------------------------------------------\n\nif (!enabled || !tibber) {\n\n    flow.set(\"solis_pi\", null);\n\n    const clearMsg = clearSP();\n\n    const offStatus =\n        (enabled ? \"Control ON, geen Tibber\" : \"OFF\") +\n        \" | override CLEAR\";\n\n    setStatus(\"grey\", \"ring\", offStatus);\n\n    saveControlView({\n        state: enabled ? \"Geen Tibber\" : \"OFF\",\n        enabled,\n        tibber,\n        request: null,\n        batteryW: null,\n        surplus: null,\n        gridSetpoint: null,\n        outputSetpoint: null,\n        heartbeat: false,\n        phases: PHASES,\n        maxGridImportW,\n        maxGridExportW,\n        ratedW,\n        maxCorrection: MAX_CORRECTION,\n        inverterEfficiency: INVERTER_EFFICIENCY,\n        disableCharge\n    });\n\n    return [\n        send(\"dess\", 1),\n        clearMsg,\n        ind\n    ];\n}\n\n// --------------------------------------------------\n// ACTUELE MEETWAARDEN\n// --------------------------------------------------\n\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst g = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = ks => {\n    let s = null;\n\n    for (const k of ks) {\n        const v = g(k);\n        if (v !== null) s = (s || 0) + v;\n    }\n\n    return s;\n};\n\nconst pvW = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"]);\nconst loadW = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"]);\nconst homeW = loadW === null ? null : Math.max(0, loadW);\nconst batW = g(\"batteryW\");\n\n// --------------------------------------------------\n// PV- OF HUISDATA ONTBREEKT\n// --------------------------------------------------\n\nif (pvW === null || homeW === null) {\n\n    setStatus(\"yellow\", \"ring\", \"Tibber wacht op actuele PV- en huisdata\");\n\n    saveControlView({\n        state: \"Wacht op meetgegevens\",\n        enabled,\n        tibber,\n        request,\n        batteryW: batW,\n        pvW,\n        homeW,\n        surplus: null,\n        gridSetpoint: null,\n        outputSetpoint: last.spSent ?? null,\n        heartbeat: !!last.spPulseActive,\n        phases: PHASES,\n        maxGridImportW,\n        maxGridExportW,\n        ratedW,\n        maxCorrection: MAX_CORRECTION,\n        inverterEfficiency: INVERTER_EFFICIENCY,\n        disableCharge\n    });\n\n    return [null, null, ind];\n}\n\n// --------------------------------------------------\n// VERMOGENSBEGRENZING BATTERIJ\n// --------------------------------------------------\n\nconst batteryLim = ratedW > 0\n    ? ratedW\n    : MAX_SETPOINT;\n\nconst target = Math.max(\n    -batteryLim,\n    Math.min(batteryLim, request)\n);\n\n// --------------------------------------------------\n// PI STATUS INLEZEN\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\n\nlet integral = Number(pi.i) || 0;\nlet prevT = Number(pi.t) || 0;\n\n// Vorige berekende gridsetpoint behouden,\n// ook als het Tibber-doel verandert.\nlet lastOut = pi.out;\n\nif (\n    lastOut === null ||\n    lastOut === undefined ||\n    !Number.isFinite(Number(lastOut))\n) {\n    lastOut = null;\n} else {\n    lastOut = Number(lastOut);\n}\n\n// Nieuw Tibber-doel: integrator resetten.\n// De rampbegrenzing blijft behouden.\nif (pi.req !== target || pi.src !== \"T\") {\n    integral = 0;\n    prevT = now;\n}\n\n// --------------------------------------------------\n// PV-OVERSCHOT EN DISABLE CHARGE\n// --------------------------------------------------\n\nconst surplus = Math.max(0, pvW - homeW);\n\n// Tibber-doel blijft DC. Bij DisableCharge wordt het AC-PV-overschot\n// eerst omgerekend naar de maximaal haalbare DC-laadwaarde.\nconst limited = disableCharge === 1 && target > 0;\nconst goal = limited\n    ? Math.min(target, surplus * INVERTER_EFFICIENCY)\n    : target;\n\n// PI-regeling werkt volledig in AC: het Tibber-doel wordt alvast omgerekend.\nconst goalAC = dcToAc(goal);\n\n// --------------------------------------------------\n// GEEN ACTUELE BMS-FEEDBACK\n// Laatste setpoint vasthouden.\n// Geen nieuwe PI-berekening.\n// --------------------------------------------------\n\nif (batW === null || !Number.isFinite(Number(batW))) {\n\n    let holdSP = lastOut;\n\n    if (holdSP === null || holdSP === undefined) {\n        holdSP = last.sp;\n    }\n\n    let spMsg = null;\n\n    if (\n        holdSP !== null &&\n        holdSP !== undefined &&\n        Number.isFinite(Number(holdSP))\n    ) {\n        holdSP = Number(holdSP);\n        spMsg = sendSP(holdSP);\n    }\n\n    saveControlView({\n        state: \"Wacht op BMS-feedback\",\n        enabled,\n        tibber,\n        request,\n        batteryW: null,\n        pvW,\n        homeW,\n        surplus,\n        target,\n        goal,\n        goalAC: null,\n        batteryAC: null,\n        corrected: null,\n        correctedAC: null,\n        acBatteryPower: null,\n        inverterEfficiency: INVERTER_EFFICIENCY,\n        gridSetpoint: holdSP,\n        outputSetpoint: last.spSent ?? null,\n        heartbeat: !!last.spPulseActive,\n        heartbeatCount: last.spPulseCount || 0,\n        phases: PHASES,\n        maxGridImportW,\n        maxGridExportW,\n        ratedW,\n        maxCorrection: MAX_CORRECTION,\n        maxSetpoint: MAX_SETPOINT,\n        maxStep: MAX_STEP,\n        disableCharge,\n        gridChargeMode: grid\n    });\n\n    setStatus(\n        \"yellow\",\n        \"ring\",\n        \"Tibber | GEEN BMS-FEEDBACK | setpoint vasthouden\" +\n        (holdSP !== null && holdSP !== undefined\n            ? \" | \" + Math.round(holdSP) + \" W\"\n            : \" | geen eerder setpoint\")\n    );\n\n    return [\n        null,\n        spMsg,\n        ind\n    ];\n}\n\n// BMS-feedback omrekenen naar AC nadat is vastgesteld dat de meting geldig is.\nconst batteryAC = dcToAc(batW);\n\n// --------------------------------------------------\n// PI REGELING OP AC-BATTERIJVERMOGEN\n// Tibber-doel en BMS-feedback zijn eerst naar AC omgerekend.\n// Positief = laden; negatief = ontladen.\n// --------------------------------------------------\n\nlet correctedAC = goalAC;\nconst int0 = integral;\n\n// Vergelijk AC-doel met het naar AC omgerekende BMS-vermogen.\nlet err = goalAC - batteryAC;\n\nif (Math.abs(err) < DEADBAND) {\n    err = 0;\n}\n\nconst dt = Math.max(\n    0,\n    Math.min(15, prevT ? (now - prevT) / 1000 : 1)\n);\n\nconst P = KP * err;\n\nconst cand = Math.max(\n    -MAX_INTEGRAL,\n    Math.min(MAX_INTEGRAL, integral + KI * err * dt)\n);\n\nconst candidateCorrection = P + cand;\n\n// --------------------------------------------------\n// ANTI-WINDUP\n// Integrator alleen aanpassen als de correctie\n// niet verder in verzadiging wordt geduwd.\n// --------------------------------------------------\n\nif (\n    Math.abs(candidateCorrection) <= MAX_CORRECTION ||\n    (candidateCorrection > MAX_CORRECTION && err < 0) ||\n    (candidateCorrection < -MAX_CORRECTION && err > 0)\n) {\n    integral = cand;\n}\n\nconst correction = Math.max(\n    -MAX_CORRECTION,\n    Math.min(MAX_CORRECTION, P + integral)\n);\n\ncorrectedAC = goalAC + correction;\n\n// --------------------------------------------------\n// DISABLE CHARGE BEGRENZING\n// Begrenzing vindt nu ook in AC plaats: AC-laadvermogen\n// mag niet hoger zijn dan het beschikbare PV-overschot.\n// --------------------------------------------------\n\ncorrectedAC = Math.round(correctedAC);\n\nif (limited) {\n\n    const beforeLimit = correctedAC;\n\n    correctedAC = Math.max(\n        0,\n        Math.min(surplus, correctedAC)\n    );\n\n    // Bij begrenzing integrator terugzetten.\n    if (correctedAC !== beforeLimit) {\n        integral = int0;\n    }\n}\n\ncorrectedAC = Math.round(correctedAC);\n\n// Terugrekening naar DC voor inzicht/status.\n// De daadwerkelijke PI-regeling en gridberekening blijven AC.\nconst corrected = Math.round(acToDc(correctedAC));\nconst acBatteryPower = correctedAC;\n\n// --------------------------------------------------\n// VICTRON GRID SETPOINT\n// + = import\n// - = export\n// --------------------------------------------------\n\nlet sp = homeW - pvW + acBatteryPower;\n\n// Eerst begrenzen op de bestaande MAX_SETPOINT.\nsp = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, sp)\n);\n\n// Rampbegrenzing.\n// Blijft actief bij een nieuw Tibber-doel.\nif (lastOut !== null) {\n    sp = lastOut + Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, sp - lastOut)\n    );\n}\n\n// Peak Shaving begrenzing.\n// Heeft voorrang op MAX_STEP als de Victron-limiet lager wordt.\nsp = Math.max(\n    -maxGridExportW,\n    Math.min(maxGridImportW, sp)\n);\n\nsp = Math.round(sp);\n\n// --------------------------------------------------\n// PI STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_pi\", {\n    i: integral,\n    req: target,\n    src: \"T\",\n    t: now,\n    out: sp\n});\n\n// --------------------------------------------------\n// GRID OUTPUT VERZENDEN\n// --------------------------------------------------\n\nconst spMsg = sendSP(sp);\nconst outputSP = last.spSent;\n\n// --------------------------------------------------\n// DASHBOARDSTATUS OPSLAAN\n// --------------------------------------------------\n\nsaveControlView({\n    state: \"Actief\",\n    enabled,\n    tibber,\n    request,\n    batteryW: batW,\n    pvW,\n    homeW,\n    surplus,\n    target,\n    goal,\n    goalAC,\n    batteryAC,\n    corrected,\n    correctedAC,\n    acBatteryPower,\n    inverterEfficiency: INVERTER_EFFICIENCY,\n    gridSetpoint: sp,\n    outputSetpoint: outputSP,\n    heartbeat: !!last.spPulseActive,\n    heartbeatCount: last.spPulseCount || 0,\n    phases: PHASES,\n    maxGridImportW,\n    maxGridExportW,\n    ratedW,\n    maxCorrection: MAX_CORRECTION,\n    maxSetpoint: MAX_SETPOINT,\n    maxStep: MAX_STEP,\n    disableCharge,\n    gridChargeMode: grid\n});\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nsetStatus(\n    \"green\",\n    \"dot\",\n\n    \"Tibber \" + Math.round(request) + \" W\" +\n    \" | accu DC \" + Math.round(batW) + \" W\" +\n    \" | PV-overschot \" + Math.round(surplus) + \" W\" +\n    \" | gridsetpoint \" + (\n        outputSP !== null && outputSP !== undefined\n            ? Math.round(outputSP) + \" W\"\n            : \"CLEAR\"\n    ) +\n    (last.spPulseActive ? \" | HEARTBEAT\" : \"\") +\n    \" | DisableCharge \" + disableCharge\n);\n\nreturn [\n    send(\"dess\", 0),\n    spMsg,\n    ind\n];\n\n\n\n",
         "outputs": 3,
         "timeout": 0,
         "noerr": 0,
@@ -1320,20 +1320,20 @@
         "y": 280,
         "wires": [
             [
-                "sp_out_dess"
+                "eb034be6183ff7f2"
             ],
             [
-                "6ad313772437692c"
+                "91b72805fed62ee2"
             ],
             [
-                "195699c4f8c9a4ce"
+                "ce6aa9c8a2069cc6"
             ]
         ]
     },
     {
-        "id": "6ad313772437692c",
+        "id": "91b72805fed62ee2",
         "type": "victron-output-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 0,
         "service": "com.victronenergy.hub4/0",
         "path": "/Overrides/Setpoint",
@@ -1369,9 +1369,9 @@
         "wires": []
     },
     {
-        "id": "195699c4f8c9a4ce",
+        "id": "ce6aa9c8a2069cc6",
         "type": "victron-virtual-indicator",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Modbus Power ask",
         "customname": "2. Modbus Battery Power Ask",
         "group": "Modbus",
@@ -1390,9 +1390,9 @@
         ]
     },
     {
-        "id": "123023322c19152c",
+        "id": "924adc0e071a0d26",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Virtuele schakelaars in de Victron-GUI",
         "info": "",
         "x": 1150,
@@ -1400,9 +1400,9 @@
         "wires": []
     },
     {
-        "id": "f04d99792b745c84",
+        "id": "2f920da889ba7066",
         "type": "victron-virtual-switch",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Modbus ESS Control",
         "outputs": 2,
         "switch_1_type": "1",
@@ -1421,14 +1421,14 @@
         "wires": [
             [],
             [
-                "a9c454115468ec86"
+                "4ed3406198c62ed1"
             ]
         ]
     },
     {
-        "id": "63dcd956b9df2154",
+        "id": "8a4551bd4be29bf3",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag phase",
         "rules": [
             {
@@ -1448,14 +1448,14 @@
         "y": 1180,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "a9c454115468ec86",
+        "id": "4ed3406198c62ed1",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag control_enable",
         "rules": [
             {
@@ -1475,14 +1475,14 @@
         "y": 440,
         "wires": [
             [
-                "9f433973337b854b"
+                "3f670c546b5e2375"
             ]
         ]
     },
     {
-        "id": "94aa98c9f78d91bc",
+        "id": "cbefac874703aca6",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag RatedPower",
         "rules": [
             {
@@ -1502,14 +1502,14 @@
         "y": 1120,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "ca8bf7ec47fcd3fd",
+        "id": "dabc33a4b3f8160c",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Instellingen bewaren in 1 bestand (alleen schrijven bij wijziging)",
         "info": "",
         "x": 1250,
@@ -1517,9 +1517,9 @@
         "wires": []
     },
     {
-        "id": "c79f96dd6f27ced7",
+        "id": "a0e14eb426bd5f2d",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "elke 30 s",
         "props": [
             {
@@ -1537,14 +1537,14 @@
         "y": 630,
         "wires": [
             [
-                "956d8d7a72fbe713"
+                "84e0be33357c9930"
             ]
         ]
     },
     {
-        "id": "956d8d7a72fbe713",
+        "id": "84e0be33357c9930",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Save state (alleen bij wijziging)",
         "func": "// Bewaart Control Enable in 1 bestand;\n// schrijft alleen als er iets veranderd is.\n\nif (!flow.get(\"solis_ready\")) return null;\n\nconst s = JSON.stringify({\n    c: flow.get(\"solis_victron_control_enabled\") === true ? 1 : 0\n});\n\nif (s === context.get(\"last\")) return null;\n\ncontext.set(\"last\", s);\n\nreturn { payload: s };",
         "outputs": 1,
@@ -1557,14 +1557,14 @@
         "y": 630,
         "wires": [
             [
-                "d0cfc036653eb9be"
+                "92603d6e0ca1fcdd"
             ]
         ]
     },
     {
-        "id": "d0cfc036653eb9be",
+        "id": "92603d6e0ca1fcdd",
         "type": "file",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "solis_state.json",
         "filename": "/data/home/nodered/.node-red/solis_state.json",
         "filenameType": "str",
@@ -1579,9 +1579,9 @@
         ]
     },
     {
-        "id": "85fba81ec8285fa0",
+        "id": "9f13da6cbe7d9484",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "start: lees status",
         "props": [
             {
@@ -1599,14 +1599,14 @@
         "y": 820,
         "wires": [
             [
-                "9c1497560ab0a47d"
+                "2ff6f6bba7bdd49c"
             ]
         ]
     },
     {
-        "id": "9c1497560ab0a47d",
+        "id": "2ff6f6bba7bdd49c",
         "type": "file in",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "solis_state.json",
         "filename": "/data/home/nodered/.node-red/solis_state.json",
         "filenameType": "str",
@@ -1619,14 +1619,14 @@
         "y": 820,
         "wires": [
             [
-                "d369dc8a06eb1f1d"
+                "8d05cf99945a0f70"
             ]
         ]
     },
     {
-        "id": "079ca14782504dc9",
+        "id": "fe663944fc9966f9",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "fallback als bestand ontbreekt",
         "props": [
             {
@@ -1648,14 +1648,14 @@
         "y": 880,
         "wires": [
             [
-                "d369dc8a06eb1f1d"
+                "8d05cf99945a0f70"
             ]
         ]
     },
     {
-        "id": "d369dc8a06eb1f1d",
+        "id": "8d05cf99945a0f70",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Restore state",
         "func": "\n// Herstelt Control Enable na (her)start.\n// RatedPower en Phase worden rechtstreeks uit Victron gelezen.\n\n// Bestand is al gelezen.\nif (msg.topic === \"fallback\" && flow.get(\"solis_ready\")) return null;\n\nlet s = {};\n\nif (msg.topic !== \"fallback\") {\n    try {\n        s = JSON.parse(msg.payload);\n    } catch (e) {\n        node.warn(\"solis_state.json ongeldig: \" + e.message);\n    }\n}\n\n// Control Enable\nconst c = s.c === 1 ? 1 : 0;\n\n// Flow-instelling herstellen\nflow.set(\"solis_victron_control_enabled\", c === 1);\nflow.set(\"solis_ready\", true);\n\n// Node-status\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: c ? \"Control ON\" : \"Control OFF\"\n});\n\n// Output 1 = Control Enable\nreturn [\n    { payload: c }\n];\n",
         "outputs": 1,
@@ -1668,14 +1668,14 @@
         "y": 440,
         "wires": [
             [
-                "f04d99792b745c84"
+                "2f920da889ba7066"
             ]
         ]
     },
     {
-        "id": "112a69eb0e6a09b4",
+        "id": "608de5799c1033d3",
         "type": "comment",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Dashboard",
         "info": "",
         "x": 160,
@@ -1683,9 +1683,9 @@
         "wires": []
     },
     {
-        "id": "dda26b057f66eb7d",
+        "id": "e44581e028868c93",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Dashboard (10 s)",
         "props": [
             {
@@ -1703,14 +1703,14 @@
         "y": 1330,
         "wires": [
             [
-                "86651a33fe4c353f"
+                "d34f9e9d073b1397"
             ]
         ]
     },
     {
-        "id": "86651a33fe4c353f",
+        "id": "d34f9e9d073b1397",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Dashboarddata",
         "func": "\n// --------------------------------------------------\n// SOLIS PROXY DASHBOARD\n// --------------------------------------------------\n\nconst now = Date.now();\nconst view = flow.get(\"solis_view\") || {};\nconst R = flow.get(\"solis_regs\") || {};\nconst VR = flow.get(\"solis_virtual_registers\") || {};\nconst control = flow.get(\"solis_control_view\") || {};\nconst D = { 44101: 5, 44105: 1 };\n\nconst day = Math.floor(\n    (now - new Date(now).getTimezoneOffset() * 60000) / 86400000\n);\n\nlet L = flow.get(\"solis_log\");\n\nif (!L || L.day !== day) {\n    L = {\n        since: 0,\n        reads: {},\n        nk: 0,\n        rn: 0,\n        drop: 0,\n        writes: [],\n        wn: 0\n    };\n}\n\nconst ok = v => v !== null && v !== undefined;\nconst pad = x => String(x).padStart(2, \"0\");\n\nconst fmt = ts => {\n    if (!ts) return \"—\";\n\n    const d = new Date(ts);\n\n    return pad(d.getDate()) + \"-\" +\n        pad(d.getMonth() + 1) + \"-\" +\n        d.getFullYear() + \", \" +\n        pad(d.getHours()) + \":\" +\n        pad(d.getMinutes()) + \":\" +\n        pad(d.getSeconds());\n};\n\nconst n = (v, dec) =>\n    ok(v) ? Number(v).toFixed(dec || 0) : \"—\";\n\nconst sg = v =>\n    ok(v) ? (v > 0 ? \"+\" : \"\") + Math.round(v) : \"—\";\n\n// --------------------------------------------------\n// TEGELS\n// --------------------------------------------------\n\nconst soh = flow.get(\"solis_battery_soh\") ?? 100;\n\nconst t = (l, v, u, s, d) => ({\n    l,\n    u,\n    v: ok(v) ? n(v, d) : \"—\",\n    s: ok(v) ? s : \"Geen actuele data\"\n});\n\nconst gr = view.grid;\nconst ba = view.bat;\n\nconst tiles = [\n    t(\"Solar PV\", view.pv, \"W\", \"Totaal PV-vermogen\"),\n    t(\"Net\", ok(gr) ? Math.abs(gr) : null, \"W\",\n        ok(gr) ? (gr >= 0 ? \"Afname\" : \"Teruglevering\") : \"\"),\n    t(\"Batterij\", ok(ba) ? Math.abs(ba) : null, \"W\",\n        ok(ba) ? (Math.abs(ba) < 20 ? \"Stand-by\" : ba > 0 ? \"Laden\" : \"Ontladen\") : \"\"),\n    t(\"Batterij SOC\", view.soc, \"%\", \"State of Charge\"),\n    { l: \"Batterij SOH\", v: n(soh), u: \"%\", s: \"Gesimuleerd\" },\n    t(\"Batterijspanning\", view.volt, \"V\", \"Victron DC-spanning\", 2),\n    t(\"Batterijcapaciteit\", view.cap, \"Ah\", \"Victron batterijcapaciteit\"),\n    t(\"Huisverbruik\", view.load, \"W\", \"Totaal verbruik\"),\n    t(\"PV-energie\", view.kwh, \"kWh\", \"Opgetelde energie\")\n];\n\nconst live = [\n    view.pv,\n    view.grid,\n    view.bat,\n    view.soc,\n    view.volt,\n    view.cap,\n    view.load\n];\n\nconst allFresh = [\n    view.pv,\n    view.grid,\n    view.bat,\n    view.soc,\n    view.load\n].every(ok);\n\n// --------------------------------------------------\n// REMOTE DISPATCH\n// --------------------------------------------------\n\nlet r32 = (VR[44106] || 0) * 65536 + (VR[44107] || 0);\n\nif (r32 >= 2147483648) r32 -= 4294967296;\n\nconst exp = Number(flow.get(\"solis_dispatch_expires\")) || 0;\nconst en = VR[44100] === 1;\nconst mv = VR[44108] || 0;\n\nconst d = {\n    active: en && VR[44105] === 2 && (exp === 0 || exp > now),\n    enabled: VR[44100] ?? 0,\n    mode: VR[44105] ?? 1,\n    failsafe: en && exp\n        ? Math.max(0, Math.ceil((exp - now) / 60000))\n        : (VR[44101] ?? 5),\n    power: sg(r32 * 10),\n    bits: [\n        mv & 3,\n        (mv >> 2) & 3,\n        (mv >> 4) & 3,\n        (mv >> 6) & 3\n    ],\n    disable: Number(flow.get(\"solis_disable_charge\")) === 1 ? 1 : 0\n};\n\n// --------------------------------------------------\n// REMOTE DISPATCH REGISTER TABEL\n// --------------------------------------------------\n\nconst dnames = {\n    44100: \"Dispatch enable\",\n    44101: \"Failsafe time\",\n    44102: \"Reserved / parameter\",\n    44103: \"Reserved / parameter\",\n    44104: \"Reserved / parameter\",\n    44105: \"Control mode\",\n    44106: \"Power target high word\",\n    44107: \"Power target low word\",\n    44108: \"PV / DO / Grid / Backup modes\",\n    44109: \"Minimum discharge SOC\",\n    44110: \"Reserved / parameter\",\n    44111: \"Reserved / parameter\",\n    44112: \"Reserved / parameter\",\n    44113: \"Reserved / parameter\",\n    44114: \"Reserved / parameter\",\n    44115: \"Reserved / parameter\",\n    44116: \"Reserved / parameter\"\n};\n\nconst dRows = [];\n\nfor (let a = 44100; a <= 44116; a++) {\n    dRows.push({\n        c: \"read\",\n        cells: [\n            a,\n            dnames[a] || \"Reserved / parameter\",\n            VR[a] ?? D[a] ?? 0\n        ]\n    });\n}\n\n// --------------------------------------------------\n// LEESGESCHIEDENIS\n// --------------------------------------------------\n\nconst ranges = Object.values(L.reads).sort(\n    (a, b) => a.fc - b.fc || a.s - b.s || a.e - b.e\n);\n\nconst rangeStats = (a, b, fc) => {\n    let count = 0;\n    let last = 0;\n    const intervals = [];\n\n    for (const r of ranges) {\n        if (fc !== null && r.fc !== fc) continue;\n\n        const s = Math.max(a, r.s);\n        const e = Math.min(b, r.e);\n\n        if (s > e) continue;\n\n        count += Number(r.n) || 0;\n\n        if (r.t > last) last = r.t;\n\n        intervals.push([s, e]);\n    }\n\n    if (!intervals.length) {\n        return {\n            count,\n            last,\n            covered: 0,\n            total: b - a + 1,\n            any: false,\n            full: false\n        };\n    }\n\n    intervals.sort((x, y) => x[0] - y[0] || x[1] - y[1]);\n\n    let covered = 0;\n    let end = -Infinity;\n\n    for (const [s, e] of intervals) {\n        if (e <= end) continue;\n\n        const start = Math.max(s, end + 1);\n\n        covered += e - start + 1;\n        end = e;\n    }\n\n    const total = b - a + 1;\n\n    return {\n        count,\n        last,\n        covered,\n        total,\n        any: covered > 0,\n        full: covered === total\n    };\n};\n\n// --------------------------------------------------\n// REGISTERTABEL\n// --------------------------------------------------\n\nconst regRows = [\n    [33000, 33000, \"Product model number\", n(R[33000])],\n    [33001, 33001, \"DSP firmware major version\", n(R[33001])],\n    [33002, 33002, \"HMI firmware major version\", n(R[33002])],\n    [33003, 33003, \"Protocol version\", n(R[33003])],\n    [33004, 33019, \"Serial number\", view.serial || \"Niet beschikbaar\"],\n    [33021, 33021, \"DSP firmware subversion\", n(R[33021])],\n    [33029, 33030, \"Lifetime PV energy\", n(view.kwh) + \" kWh\"],\n    [33035, 33035, \"Daily PV energy\", \"Unavailable (0)\"],\n    [33057, 33058, \"Total PV input power\", n(view.pv) + \" W\"],\n    [33067, 33067, \"Rated apparent power\", n((R[33067] || 0) * 10) + \" W\"],\n    [33069, 33069, \"HMI firmware subversion\", n(R[33069])],\n\n    [33070, 33070, \"Warning / fault message data\", n(R[33070])],\n    [33071, 33072, \"PV DC-busspanning\", \"Niet gesimuleerd\"],\n    [33073, 33075, \"AC-fasespanning L1 / L2 / L3\", \"Niet gesimuleerd\"],\n    [33076, 33078, \"AC-fasestroom L1 / L2 / L3\", \"Niet gesimuleerd\"],\n    [33079, 33080, \"Actief invertervermogen\", \"Niet gesimuleerd\"],\n    [33081, 33082, \"Reactief invertervermogen\", \"Niet gesimuleerd\"],\n    [33083, 33084, \"Schijnbaar invertervermogen\", \"Niet gesimuleerd\"],\n    [33085, 33092, \"Onbekende inverterregisters\", \"Niet gesimuleerd\"],\n    [33093, 33093, \"Invertertemperatuur\", \"Niet gesimuleerd\"],\n    [33094, 33094, \"Netfrequentie\", \"Niet gesimuleerd\"],\n    [33095, 33095, \"Inverterstatus / statuscode\", \"Niet gesimuleerd\"],\n\n    [33121, 33121, \"Operating status\",\n        R[33121] === 1 ? \"1 – Normal\" : \"0 – Unavailable\"],\n    [33135, 33135, \"Battery charge / discharge direction\",\n        R[33135] ? \"Discharging\" : \"Charging\"],\n    [33139, 33139, \"Battery SOC\", n(view.soc) + \"%\"],\n    [33140, 33140, \"Battery SOH\", n(soh) + \"%\"],\n    [33141, 33141, \"Battery voltage\", n(R[33141]) + \" (0.01 V)\"],\n    [33146, 33147, \"Home load\", n(view.load) + \" W\"],\n    [33149, 33150, \"Battery power\", sg(view.bat) + \" W\"],\n\n    [33245, 33245, \"Unavailable register\", \"0\"],\n    [33263, 33264, \"Grid power\",\n        sg(ok(view.grid) ? -view.grid : null) + \" W\"],\n    [34351, 34351, \"Unavailable register\", \"0\"],\n\n    [34391, 34391, \"Smart Port actief vermogen fase A\", \"Niet gesimuleerd\"],\n    [34392, 34392, \"Smart Port actief vermogen fase B\", \"Niet gesimuleerd\"],\n    [34393, 34393, \"Smart Port actief vermogen fase C\", \"Niet gesimuleerd\"],\n\n    [34502, 34502, \"Remote Dispatch capability\", \"0xAA55\"],\n    [34503, 34503, \"Remote Dispatch version\", \"1\"],\n    [34504, 34504, \"Remote Dispatch status\",\n        en ? \"2 – Active\" : \"0 – Inactive\"],\n\n    [34621, 34622, \"Onbekende inverterregisters\", \"Niet gesimuleerd\"],\n    [34753, 34756, \"Onbekende inverterregisters\", \"Niet gesimuleerd\"],\n\n    [35000, 35000, \"Inverter type\", n(R[35000])],\n\n    [43010, 43010, \"Maximum battery SOC\", n(VR[43010] ?? R[43010]) + \"%\"],\n    [43011, 43011, \"Minimum battery SOC\", n(VR[43011] ?? R[43011]) + \"%\"],\n\n    [43012, 43012, \"Maximum battery charge current\", \"Niet gesimuleerd\"],\n    [43013, 43013, \"Maximum battery discharge current\", \"Niet gesimuleerd\"],\n    [43014, 43015, \"Onbekende batterij-instellingen\", \"Niet gesimuleerd\"],\n    [43016, 43016, \"Floating charge voltage\", \"Niet gesimuleerd\"],\n    [43017, 43017, \"Equalizing charge voltage\", \"Niet gesimuleerd\"],\n    [43018, 43018, \"Force-charge SOC\", \"Niet gesimuleerd\"],\n    [43019, 43019, \"Battery rated capacity\", n(R[43019]) + \" Ah\"],\n    [43020, 43020, \"Battery overdischarge voltage\", \"Niet gesimuleerd\"],\n    [43021, 43021, \"Battery force-charge voltage\", \"Niet gesimuleerd\"],\n    [43022, 43023, \"Onbekende batterij-instellingen\", \"Niet gesimuleerd\"],\n    [43024, 43024, \"Backup / reserve SOC\", \"Niet gesimuleerd\"],\n\n    [43052, 43069, \"Overige vermogensinstellingen\", \"Niet gesimuleerd\"],\n    [43070, 43070, \"Output power limit gate\", \"Niet gesimuleerd\"],\n    [43071, 43072, \"Onbekende vermogensinstellingen\", \"Niet gesimuleerd\"],\n    [43073, 43073, \"Grid feed-in power limit switch (bit 4)\", \"Niet gesimuleerd\"],\n    [43074, 43074, \"Backflow / terugleververmogenslimiet\", \"Niet gesimuleerd\"],\n\n    [43110, 43110, \"Storage mode / batterijfuncties (bitveld)\", \"Niet gesimuleerd\"],\n    [43111, 43111, \"Backup supply instelling\", \"Niet gesimuleerd\"],\n    [43112, 43116, \"Overige batterij- en inverterinstellingen\", \"Niet gesimuleerd\"],\n    [43117, 43117, \"Maximum battery charge current\", \"Niet gesimuleerd\"],\n    [43118, 43118, \"Maximum battery discharge current\", \"Niet gesimuleerd\"],\n\n    [43140, 43140, \"Onbekende inverterinstelling\", \"Niet gesimuleerd\"],\n    [43384, 43384, \"Onbekende inverterinstelling\", \"Niet gesimuleerd\"],\n\n    [43483, 43483, \"Smart Port / backup / exportinstellingen (bitveld)\", \"Niet gesimuleerd\"],\n    [43484, 43486, \"Overige backup- en peak-shaving instellingen\", \"Niet gesimuleerd\"],\n    [43487, 43487, \"Peak-shaving baseline SOC\", \"Niet gesimuleerd\"],\n    [43488, 43488, \"Peak-shaving maximaal bruikbaar netvermogen\", \"Niet gesimuleerd\"],\n\n    [44100, 44116, \"Remote Dispatch control registers\",\n        \"Virtueel (zie hieronder)\"]\n\n].map(([a, b, name, val]) => {\n\n    const c4 = rangeStats(a, b, 4);\n    const c3 = rangeStats(a, b, 3);\n    const ca = rangeStats(a, b, null);\n\n    const sim = /unavailable|synthetic|virtueel/i.test(val);\n\n    let status;\n    let cls;\n\n    if (!ca.any) {\n        status = \"Niet gelezen\";\n        cls = \"unread\";\n    } else if (sim) {\n        status = \"Simulatie\";\n        cls = \"sim\";\n    } else if (ca.full) {\n        status = \"Gelezen\";\n        cls = \"read\";\n    } else {\n        status = \"Gedeeltelijk gelezen\";\n        cls = \"partial\";\n    }\n\n    return {\n        c: cls,\n        cells: [\n            a === b ? a : a + \"–\" + b,\n            name,\n            val,\n            c4.count,\n            c3.count,\n            status,\n            fmt(ca.last)\n        ]\n    };\n});\n\n// --------------------------------------------------\n// SCHRIJFGESCHIEDENIS\n// --------------------------------------------------\n\nconst FN = {\n    1: \"Read Coils\",\n    2: \"Read Discrete\",\n    3: \"Read Holding\",\n    4: \"Read Input\",\n    5: \"Write Coil\",\n    6: \"Write Register\",\n    15: \"Write Coils\",\n    16: \"Write Registers\",\n    22: \"Mask Write\",\n    23: \"Read/Write\"\n};\n\nconst wRows = L.writes.map(w => ({\n    c: w.p ? \"sim\" : \"read\",\n    cells: [\n        fmt(w.t),\n        w.c,\n        w.fc,\n        FN[w.fc] || \"?\",\n        w.a,\n        w.n,\n        w.v.join(\", \") + (w.n > w.v.length ? \" …\" : \"\"),\n        w.p ? \"BESCHERMD\" : \"TOEGEPAST\"\n    ]\n}));\n\n// --------------------------------------------------\n// DASHBOARD TABELLEN\n// --------------------------------------------------\n\nconst tables = [\n    {\n        title: \"Modbus-registers\",\n        sub: \"Groen = volledig gelezen · Oranje = simulatie · Geel = gedeeltelijk gelezen · Grijs = niet aangevraagd. FC3 en FC4 leveren dezelfde data.\",\n        h: [\n            \"Register\",\n            \"Omschrijving\",\n            \"Waarde\",\n            \"FC4\",\n            \"FC3\",\n            \"Status\",\n            \"Laatste aanvraag\"\n        ],\n        rows: regRows\n    },\n    {\n        title: \"Remote Dispatch 44100–44116\",\n        sub: \"44106 + 44107 = getekende Tibber-vermogensvraag (× 10 W), 44108 = vier bitvelden.\",\n        h: [\"Register\", \"Omschrijving\", \"Waarde\"],\n        rows: dRows\n    },\n    {\n        title: \"Modbus leesgeschiedenis\",\n        sub: L.rn + \" aanvragen vandaag · \" +\n            ranges.length + \" / 100 unieke bereiken · \" +\n            L.drop + \" niet geregistreerd · sinds \" + fmt(L.since),\n        h: [\"FC\", \"Registers\", \"Aantal\", \"Laatste aanvraag\"],\n        rows: ranges.map(r => ({\n            c: \"read\",\n            cells: [\n                r.fc,\n                r.s + \"–\" + r.e,\n                r.n,\n                fmt(r.t)\n            ]\n        }))\n    },\n    {\n        title: \"Modbus schrijfgeschiedenis\",\n        sub: L.wn + \" schrijfverzoeken vandaag (laatste \" +\n            L.writes.length + \" getoond). Er wordt niets naar Victron doorgestuurd.\",\n        h: [\n            \"Tijd\",\n            \"Client\",\n            \"FC\",\n            \"Functie\",\n            \"Register\",\n            \"Aantal\",\n            \"Waarden\",\n            \"Status\"\n        ],\n        rows: wRows\n    }\n];\n\n// --------------------------------------------------\n// UITGANG\n// --------------------------------------------------\n\nmsg.payload = {\n    systemName: String(flow.get(\"solis_systemname\") || \"Victron GX\"),\n    phase: Number(flow.get(\"solis_phase_type\")) === 2030\n        ? \"2030 · Single-phase LV\"\n        : \"2050 · Three-phase LV\",\n    allFresh,\n    tiles,\n    d,\n\n    // Tibber Battery Control status voor het dashboard\n    control: {\n        ...control,\n        active: control.state === \"Actief\",\n        updated: fmt(control.timestamp)\n    },\n\n    tables,\n    updated: fmt(now),\n    fresh: live.filter(ok).length + (ok(view.kwh) ? 1 : 0),\n    total: 8\n};\n\nreturn msg;\n",
         "outputs": 1,
@@ -1723,14 +1723,14 @@
         "y": 1330,
         "wires": [
             [
-                "308dba6d9747eddd"
+                "5f23873f5678b02f"
             ]
         ]
     },
     {
-        "id": "308dba6d9747eddd",
+        "id": "5f23873f5678b02f",
         "type": "ui-template",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "group": "64e0dba3f2e54eb8",
         "page": "",
         "ui": "",
@@ -1749,14 +1749,14 @@
         "y": 1330,
         "wires": [
             [
-                "8f138f28e1074602"
+                "06f538927eb4d2e8"
             ]
         ]
     },
     {
-        "id": "8f138f28e1074602",
+        "id": "06f538927eb4d2e8",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Dashboard reset",
         "func": "\nif (msg.topic === \"solis_reset_reqlog\" && msg.payload === true) {\n    flow.set(\"solis_log\", null);\n    node.status({ fill: \"green\", shape: \"dot\", text: \"Logboeken gewist\" });\n}\nreturn null;\n",
         "outputs": 0,
@@ -1770,9 +1770,9 @@
         "wires": []
     },
     {
-        "id": "5d285815fc511311",
+        "id": "cf91044c84ab5a4a",
         "type": "function",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "solis_serial",
         "func": "const mac = String(msg.payload || \"\").trim().toUpperCase();\n\nif (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) {\n    node.warn(\"Ongeldig MAC-adres eth0: \" + mac);\n    return null;\n}\n\nconst serial = \"S2WLST\" + mac.replace(/:/g, \"\");\n\nflow.set(\"solis_serial\", serial);\n\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: \"Serial: \" + serial\n});\n\nreturn null;",
         "outputs": 0,
@@ -1786,9 +1786,9 @@
         "wires": []
     },
     {
-        "id": "e3b7e98f73c6a4ee",
+        "id": "df4b4a61288c490d",
         "type": "exec",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "command": "cat /sys/class/net/eth0/address",
         "addpay": "",
         "append": "",
@@ -1801,16 +1801,16 @@
         "y": 680,
         "wires": [
             [
-                "5d285815fc511311"
+                "cf91044c84ab5a4a"
             ],
             [],
             []
         ]
     },
     {
-        "id": "529f7f345c887976",
+        "id": "70662968463746aa",
         "type": "inject",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "",
         "props": [
             {
@@ -1832,14 +1832,14 @@
         "y": 680,
         "wires": [
             [
-                "e3b7e98f73c6a4ee"
+                "df4b4a61288c490d"
             ]
         ]
     },
     {
-        "id": "93a8113e60f610dc",
+        "id": "c4c2451fb8c8a71e",
         "type": "victron-input-settings",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/CGwacs/AcInputLimit",
@@ -1868,14 +1868,14 @@
         "y": 1000,
         "wires": [
             [
-                "d538af884075d1af"
+                "5f18793497a485a9"
             ]
         ]
     },
     {
-        "id": "71995a780f22afa7",
+        "id": "0af5bbe49e9f5214",
         "type": "victron-input-settings",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.settings",
         "path": "/Settings/CGwacs/AcExportLimit",
@@ -1904,14 +1904,14 @@
         "y": 1060,
         "wires": [
             [
-                "94cbf2775acd1b84"
+                "c98d7bf091647211"
             ]
         ]
     },
     {
-        "id": "d538af884075d1af",
+        "id": "5f18793497a485a9",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag AcInputLimit",
         "rules": [
             {
@@ -1931,14 +1931,14 @@
         "y": 1000,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "94cbf2775acd1b84",
+        "id": "c98d7bf091647211",
         "type": "change",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "name": "Tag AcExportLimit",
         "rules": [
             {
@@ -1958,14 +1958,14 @@
         "y": 1060,
         "wires": [
             [
-                "fee6d40a2e8d4265"
+                "1fc3faaef4c66a16"
             ]
         ]
     },
     {
-        "id": "cd0a2042c9661b4f",
+        "id": "1b351adf6704a3d5",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.vebus/276",
         "path": "/Ac/NumberOfPhases",
@@ -1993,14 +1993,14 @@
         "y": 1180,
         "wires": [
             [
-                "63dcd956b9df2154"
+                "8a4551bd4be29bf3"
             ]
         ]
     },
     {
-        "id": "f2d394dbf29fd8a4",
+        "id": "f262ca6b4896f173",
         "type": "victron-input-custom",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 1,
         "service": "com.victronenergy.vebus/276",
         "path": "/Ac/Out/NominalInverterPower",
@@ -2028,14 +2028,14 @@
         "y": 1120,
         "wires": [
             [
-                "94aa98c9f78d91bc"
+                "cbefac874703aca6"
             ]
         ]
     },
     {
-        "id": "sp_out_dess",
+        "id": "eb034be6183ff7f2",
         "type": "victron-output-dess",
-        "z": "c77a23eae8e0db20",
+        "z": "8dd6694edb82275a",
         "outputs": 0,
         "service": "com.victronenergy.settings",
         "path": "/Settings/DynamicEss/Mode",
@@ -2166,7 +2166,7 @@
         }
     },
     {
-        "id": "adba342205e764c9",
+        "id": "587787fc2e23b1f3",
         "type": "global-config",
         "env": [],
         "modules": {
