@@ -946,6 +946,15 @@ Before enabling the controller, verify the following on the target GX device:
 5. The second function output is connected to the intended Victron `/Overrides/Setpoint` output node.
 6. Verify OFF/clear behavior and the heartbeat on the live installation while monitoring both the offered setpoint and actual grid power.
 
+### **Check the ESS Grid Setpoint after upgrading**
+
+After deploying this version over a previous release, verify that the ESS Grid Setpoint is still configured to the expected value.
+
+Previous versions may have changed the ESS Grid Setpoint configuration directly. This version no longer changes that configuration; it uses a temporary Grid Setpoint override instead.
+
+Make sure the configured ESS Grid Setpoint has not retained an unintended value from a previous version.
+
+
 The V3.1 control changes are software behavior and should be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
 
 ## License
