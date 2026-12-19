@@ -1344,8 +1344,8 @@
         "pathObj": {
             "path": "/Overrides/Setpoint",
             "name": "/Overrides/Setpoint",
-            "type": "object",
-            "value": null
+            "type": "number",
+            "value": 3077
         },
         "name": "Grid-setpoint override",
         "onlyChanges": true,
@@ -2077,69 +2077,6 @@
         "wires": []
     },
     {
-        "id": "f42979a8017d6e09",
-        "type": "victron-input-ess",
-        "z": "8dd6694edb82275a",
-        "outputs": 1,
-        "service": "com.victronenergy.settings",
-        "path": "/Settings/CGwacs/AcPowerSetPoint",
-        "serviceObj": {
-            "service": "com.victronenergy.settings",
-            "name": "Venus settings",
-            "communityTag": "ess"
-        },
-        "pathObj": {
-            "path": "/Settings/CGwacs/AcPowerSetPoint",
-            "type": "integer",
-            "name": "Grid set-point (W)",
-            "mode": "both"
-        },
-        "name": "",
-        "onlyChanges": false,
-        "roundValues": "no",
-        "rateLimit": 0,
-        "conditionalMode": false,
-        "condition1HysteresisEnabled": false,
-        "condition1HysteresisThreshold": "",
-        "outputTrue": "true",
-        "outputFalse": "false",
-        "debounce": "2000",
-        "x": 300,
-        "y": 1220,
-        "wires": [
-            [
-                "01bba53a24227422"
-            ]
-        ]
-    },
-    {
-        "id": "01bba53a24227422",
-        "type": "change",
-        "z": "8dd6694edb82275a",
-        "name": "Tag gridsetpoint",
-        "rules": [
-            {
-                "t": "set",
-                "p": "topic",
-                "pt": "msg",
-                "to": "gridsetpoint",
-                "tot": "str"
-            }
-        ],
-        "action": "",
-        "property": "",
-        "from": "",
-        "to": "",
-        "reg": false,
-        "x": 680,
-        "y": 1220,
-        "wires": [
-            [
-                "1fc3faaef4c66a16"
-            ]
-        ]
-    },
-    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2229,7 +2166,7 @@
         }
     },
     {
-        "id": "7cc84fdebfac2644",
+        "id": "e9ec91ff45c7ab26",
         "type": "global-config",
         "env": [],
         "modules": {
