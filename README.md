@@ -922,6 +922,122 @@ The following control and monitoring behavior was added or clarified in the Node
 
 These flow-context keys are Node-RED context values. They are not automatically equivalent to the file-backed persistence used for the central enable/manual grid setpoint, rated power or inverter phase selection. Configure persistent context storage separately if these additional values must survive a Node-RED restart.
 
+
+## V3.1 changes — 19 December 2026
+
+Version 3.1 extends the Victron ESS control layer with automatic Peak Shaving limits, RatedPower-based PI scaling, and a periodic grid-setpoint output/heartbeat. The existing proxy, register map, installation instructions, port-routing options, dashboard documentation and historical notes above are retained.
+
+### Automatic RatedPower scaling
+
+The Tibber Battery Control function reads the cached Solis RatedPower value from `solis_rated_power` and converts it to watts by multiplying the stored value by 10:
+
+```javascript
+const ratedRaw = Number(flow.get("solis_rated_power")) || 0;
+const ratedW = ratedRaw > 0 ? ratedRaw * 10 : 0;
+```
+
+The PI limits scale relative to a 60 kW reference system. If RatedPower is unavailable or zero, the function uses its fallback constants.
+
+| Parameter | Scaling at RatedPower | Purpose |
+|---|---:|---|
+| `MAX_INTEGRAL` | 7,000 × scale | Integral term limit |
+| `MAX_CORRECTION` | 120,000 W × scale | Maximum PI correction |
+| `MAX_SETPOINT` | 120,000 W × scale | Absolute software grid-setpoint limit |
+| `MAX_STEP` | 3,000 W × scale | Maximum setpoint step per PI update |
+
+`scale = RatedPower / 60,000`. The battery target is separately limited to the RatedPower value. The PI correction and grid setpoint are not clipped to battery RatedPower: battery power and grid power are different quantities.
+
+These software limits are not the site's electrical connection protection. The active Victron ESS/grid limits and the installation's protective devices remain responsible for enforcing the actual connection limits.
+
+### Victron Peak Shaving limits
+
+The control function reads the Victron settings cached in Node-RED flow context:
+
+| Flow context key | Victron setting | Unit |
+|---|---|---|
+| `solis_ac_input_limit` | `/Settings/CGwacs/AcInputLimit` | A per phase |
+| `solis_ac_export_limit` | `/Settings/CGwacs/AcExportLimit` | A per phase |
+
+The corresponding input nodes use service `com.victronenergy.settings`. Their message topics must be `AcInputLimit` and `AcExportLimit` so the cache function can store the values under the keys above.
+
+The number of phases is determined from `solis_phase_type`:
+
+- `2030`: single-phase.
+- `2050`: three-phase.
+- Missing or unrecognized phase type: defaults to three-phase.
+
+The function estimates the total active-power limit using nominal phase voltage:
+
+```javascript
+limitW = currentLimitA * 230 * phaseCount;
+```
+
+The import and export limits are calculated independently. A missing, zero or invalid current limit falls back to `MAX_SETPOINT`. The effective limits are never wider than `MAX_SETPOINT`.
+
+For example, at 20 A per phase on a three-phase 230 V system:
+
+`20 A × 230 V × 3 = 13,800 W`
+
+The final grid setpoint is clamped after the PI calculation and the normal maximum-step limiter:
+
+- Positive setpoint: grid import, limited to the calculated import limit.
+- Negative setpoint: grid export, limited to the calculated export limit.
+
+This is a software limit on the setpoint sent to the Victron ESS override. It is not a direct measurement or guarantee of actual grid power. Actual grid power remains subject to the Victron ESS control behavior, configured limits, measurement accuracy and installation conditions. The calculation assumes balanced phases and nominal 230 V; it is an approximation of total three-phase power.
+
+### Grid-setpoint output interval and heartbeat
+
+The PI controller continues to calculate once per function invocation (normally once per second). The grid-setpoint output is offered to the second function output at most once every 2 seconds, including when the calculated value is unchanged.
+
+If the desired setpoint remains unchanged for 30 seconds, the function sends a small heartbeat sequence:
+
+| Time | Output 2 payload |
+|---|---:|
+| Normal operation | Current setpoint |
+| Heartbeat start | Current setpoint − 1 W |
+| 2 seconds after heartbeat start | Current setpoint − 1 W |
+| 4 seconds after heartbeat start | Restore original setpoint |
+
+A real setpoint change cancels an active heartbeat and restarts the unchanged-setpoint timer. The heartbeat is intended as a minimal change-and-restore event; it does not change the configured Peak Shaving limit.
+
+**Important Node-RED output-node behavior:** the supplied Victron output node is configured with `onlyChanges: true` and a 2-second debounce. The Function node can therefore offer a message every 2 seconds, but the downstream output node may suppress repeated identical values. The two heartbeat pulse messages have the same value; do not assume that identical messages necessarily cause separate D-Bus writes.
+
+The node status reports the most recently offered setpoint value held by the Function node. It is not an acknowledgement that the Victron D-Bus setting has accepted or applied that value.
+
+### Central control OFF behavior
+
+When central Victron control is Off, or Tibber Remote Dispatch is not active, the current V3.1 control function:
+
+- Resets the stored PI state.
+- Clears the grid-setpoint override by sending a `null` payload to output 2 (when a clear is required).
+- Sets the DESS output to the inactive value used by the current flow.
+- Publishes the control indicator on output 3.
+
+This V3.1 OFF behavior supersedes older descriptions above that describe passing the stored manual grid setpoint through while central control is Off. The manual grid-setpoint value remains stored, but this current function clears the override instead of applying that manual value in the OFF/no-Tibber branch.
+
+### Current function outputs
+
+The V3.1 Tibber Battery Control function has three outputs:
+
+1. Victron DESS control.
+2. Victron ESS grid-setpoint override (`/Overrides/Setpoint`).
+3. GenericInput indicator object, including the Tibber power request and control state.
+
+The current function does not expose a separate output for `DisableCharge`; it applies the decoded grid-charge setting internally and uses it to constrain positive battery charging targets to PV surplus when charging is disabled from the grid.
+
+### Commissioning checks for V3.1
+
+Before enabling the controller, verify the following on the target GX device:
+
+1. `solis_rated_power` is populated and the status shows the expected RatedPower in watts.
+2. The phase type is correct (`2030` for one phase or `2050` for three phases).
+3. The cached input and export current limits match the Victron settings and are expressed in amperes per phase.
+4. The calculated Peak import/export limits match the expected values. For example, 20 A and three phases should show approximately 13,800 W in each direction.
+5. The second function output is connected to the intended Victron `/Overrides/Setpoint` output node.
+6. Verify OFF/clear behavior and the heartbeat on the live installation while monitoring both the offered setpoint and actual grid power.
+
+The V3.1 control changes are software behavior and should be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
+
 ## License
 
 This project is released under the MIT License.
