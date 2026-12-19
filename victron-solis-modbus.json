@@ -86,16 +86,17 @@
         "type": "victron-input-custom",
         "z": "c77a23eae8e0db20",
         "outputs": 1,
-        "service": "com.victronenergy.grid/30",
+        "service": "com.victronenergy.grid/0",
         "path": "/Ac/Power",
         "serviceObj": {
-            "service": "com.victronenergy.grid/30",
-            "name": "EM540 Grid (30)"
+            "service": "com.victronenergy.grid/0",
+            "name": "Victron Grid (0)"
         },
         "pathObj": {
             "path": "/Ac/Power",
             "name": "/Ac/Power",
-            "type": "number"
+            "type": "number",
+            "value": 2702
         },
         "name": "Grid power",
         "onlyChanges": false,
@@ -1216,7 +1217,7 @@
         "type": "function",
         "z": "c77a23eae8e0db20",
         "name": "Cache",
-        "func": "// Cache: bewaart ruwe metingen als [waarde, tijdstip] en de instellingen.\n// Afgeleide waarden worden niet per bericht berekend maar elke 5 s door \"Build register map\".\nconst t = msg.topic;\nlet v = msg.payload;\nif (v !== null && typeof v === \"object\") v = v.value;\n\nif (t === \"systemname\") {\n    const s = String(v ?? \"\").trim();\n    if (s) flow.set(\"solis_systemname\", s);\n    return null;\n}\nif (v === null || v === undefined || v === \"\" || !Number.isFinite(Number(v))) return null;\nv = Number(v);\n\nif (t === \"phase\") {\n    flow.set(\"solis_phase_type\", v === 1 ? 2030 : 2050);\n} else if (t === \"RatedPower\") {\n    if (v >= 0 && v <= 655350) flow.set(\"solis_rated_power\", Math.round(v / 10));\n} else if (t === \"MinSOC\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_min_soc\", v);\n} else if (t === \"SOH\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_battery_soh\", v);\n} else if (t === \"AcInputLimit\") {\n    flow.set(\"solis_ac_input_limit\", v);\n} else if (t === \"AcExportLimit\") {\n    flow.set(\"solis_ac_export_limit\", v);\n} else {\n    const raw = flow.get(\"solis_raw\") || {};\n    raw[t] = [v, Date.now()];\n    flow.set(\"solis_raw\", raw);\n}\nreturn null;",
+        "func": "// Cache: bewaart ruwe metingen als [waarde, tijdstip] en de instellingen.\n// Afgeleide waarden worden niet per bericht berekend maar elke 5 s door \"Build register map\".\n\nconst t = msg.topic;\nlet v = msg.payload;\n\nif (v !== null && typeof v === \"object\") v = v.value;\n\nif (t === \"systemname\") {\n    const s = String(v ?? \"\").trim();\n    if (s) flow.set(\"solis_systemname\", s);\n    return null;\n}\n\nif (v === null || v === undefined || v === \"\" || !Number.isFinite(Number(v))) return null;\n\nv = Number(v);\n\nif (t === \"phase\") {\n    if (v === 1) {\n        flow.set(\"solis_phase_type\", 2030);\n    } else if (v === 3) {\n        flow.set(\"solis_phase_type\", 2050);\n    } else {\n        node.warn(\"Ongeldige phase-waarde ontvangen: \" + v + \". Verwacht 1 of 3.\");\n    }\n} else if (t === \"RatedPower\") {\n    if (v >= 0 && v <= 655350) flow.set(\"solis_rated_power\", Math.round(v / 10));\n} else if (t === \"MinSOC\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_min_soc\", v);\n} else if (t === \"SOH\") {\n    if (v >= 0 && v <= 100) flow.set(\"solis_battery_soh\", v);\n} else if (t === \"AcInputLimit\") {\n    flow.set(\"solis_ac_input_limit\", v);\n} else if (t === \"AcExportLimit\") {\n    flow.set(\"solis_ac_export_limit\", v);\n} else {\n    const raw = flow.get(\"solis_raw\") || {};\n    raw[t] = [v, Date.now()];\n    flow.set(\"solis_raw\", raw);\n}\n\nreturn null;",
         "outputs": 0,
         "timeout": 0,
         "noerr": 0,
@@ -1257,7 +1258,7 @@
         "type": "function",
         "z": "c77a23eae8e0db20",
         "name": "Build register map",
-        "func": "\n// Build register map: elke 5 s. Zet alle Solis-registers klaar in flow \"solis_regs\"\n// en de meetwaarden in \"solis_view\". Eén bron van waarheid voor beide.\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst get = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = (keys, all) => {\n    let s = 0, n = 0;\n    for (const k of keys) {\n        const v = get(k);\n        if (v !== null) {\n            s += v;\n            n++;\n        }\n    }\n    return n && (!all || n === keys.length) ? s : null;\n};\n\nconst u16 = v => Math.max(0, Math.min(65535, Math.round(Number(v) || 0)));\n\nconst pv   = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"], false);\nconst grid = get(\"gridTotal\");\nconst bat  = get(\"batteryW\");\nconst soc  = get(\"batterySoc\");\nconst volt = get(\"batteryV\");\nconst cap  = get(\"batteryCap\");\n\nlet load = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"], false);\nif (load !== null) load = Math.max(0, load);\n\n// Levensduurteller\nlet kwh = sum([\"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\"], false);\nif (kwh === null) {\n    kwh = flow.get(\"solis_kwh_last\") || 0;\n} else {\n    flow.set(\"solis_kwh_last\", kwh);\n}\n\nconst R = {};\n\nconst u32 = (a, v) => {\n    const n = Math.max(0, Math.min(4294967295, Math.round(Number(v) || 0)));\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\nconst s32 = (a, v) => {\n    let n = Math.max(-2147483648, Math.min(2147483647, Math.round(Number(v) || 0)));\n    if (n < 0) n += 4294967296;\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\n// Identificatie op basis van MAC-adres eth0\nconst serial = String(flow.get(\"solis_serial\") || \"S2WLSTFAKE001\").slice(0, 32);\n\nconst ser = Buffer.alloc(32);\nser.write(serial, \"ascii\");\n\nfor (let i = 0; i < 16; i++) {\n    R[33004 + i] = ser.readUInt16BE(i * 2);\n}\n\n// Overige registers\nu32(33029, kwh);\nu32(33057, pv || 0);\nR[33067] = u16(flow.get(\"solis_rated_power\"));\n\nR[33121] = bat !== null && soc !== null ? 1 : 0;\nR[33135] = bat !== null && bat < 0 ? 1 : 0;\nR[33139] = u16(soc || 0);\nR[33140] = u16(flow.get(\"solis_battery_soh\") ?? 100);\nR[33141] = u16((volt || 0) * 100);\n\nu32(33146, load || 0);\ns32(33149, bat || 0);\ns32(33263, -(grid || 0));\n\nR[35000] = Number(flow.get(\"solis_phase_type\")) === 2030 ? 2030 : 2050;\nR[43010] = 100;\nR[43011] = u16(flow.get(\"solis_min_soc\") ?? 10);\nR[43019] = u16(cap || 0);\n\n// Opslaan\nflow.set(\"solis_regs\", R);\nflow.set(\"solis_view\", {\n    pv, grid, bat, soc, volt, cap, load, kwh, serial\n});\n\nreturn null;\n",
+        "func": "\n// Build register map: elke 5 s. Zet alle Solis-registers klaar in flow \"solis_regs\"\n// en de meetwaarden in \"solis_view\". Eén bron van waarheid voor beide.\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst get = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = (keys, all) => {\n    let s = 0, n = 0;\n    for (const k of keys) {\n        const v = get(k);\n        if (v !== null) {\n            s += v;\n            n++;\n        }\n    }\n    return n && (!all || n === keys.length) ? s : null;\n};\n\nconst u16 = v => Math.max(0, Math.min(65535, Math.round(Number(v) || 0)));\n\nconst pv   = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"], false);\nconst grid = get(\"gridTotal\");\nconst bat  = get(\"batteryW\");\nconst soc  = get(\"batterySoc\");\nconst volt = get(\"batteryV\");\nconst cap  = get(\"batteryCap\");\n\nlet load = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"], false);\nif (load !== null) load = Math.max(0, load);\n\n// Levensduurteller\nlet kwh = sum([\"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\"], false);\nif (kwh === null) {\n    kwh = flow.get(\"solis_kwh_last\") || 0;\n} else {\n    flow.set(\"solis_kwh_last\", kwh);\n}\n\nconst R = {};\n\n// Identificatie en firmware\nR[33000] = 0;    // Product model number\nR[33001] = 15;   // DSP firmware major\nR[33002] = 79;   // HMI firmware major\nR[33003] = 0;    // Protocol version (voorlopige simulatie)\nR[33021] = 162;  // DSP firmware subversion\nR[33069] = 3;    // HMI firmware subversion\nR[33070] = 0;    // Warning / fault: geen fout gesimuleerd\n\nconst u32 = (a, v) => {\n    const n = Math.max(0, Math.min(4294967295, Math.round(Number(v) || 0)));\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\nconst s32 = (a, v) => {\n    let n = Math.max(-2147483648, Math.min(2147483647, Math.round(Number(v) || 0)));\n    if (n < 0) n += 4294967296;\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\n// Identificatie op basis van MAC-adres eth0\nconst serial = String(flow.get(\"solis_serial\") || \"S2WLSTFAKE001\").slice(0, 32);\n\nconst ser = Buffer.alloc(32);\nser.write(serial, \"ascii\");\n\nfor (let i = 0; i < 16; i++) {\n    R[33004 + i] = ser.readUInt16BE(i * 2);\n}\n\n// Overige registers\nu32(33029, kwh);\nu32(33057, pv || 0);\nR[33067] = u16(flow.get(\"solis_rated_power\"));\n\nR[33121] = bat !== null && soc !== null ? 1 : 0;\nR[33135] = bat !== null && bat < 0 ? 1 : 0;\nR[33139] = u16(soc || 0);\nR[33140] = u16(flow.get(\"solis_battery_soh\") ?? 100);\nR[33141] = u16((volt || 0) * 100);\n\nu32(33146, load || 0);\ns32(33149, bat || 0);\ns32(33263, -(grid || 0));\n\nR[35000] = Number(flow.get(\"solis_phase_type\")) === 2030 ? 2030 : 2050;\nR[43010] = 100;\nR[43011] = u16(flow.get(\"solis_min_soc\") ?? 10);\nR[43019] = u16(cap || 0);\n\n// Opslaan\nflow.set(\"solis_regs\", R);\nflow.set(\"solis_view\", {\n    pv, grid, bat, soc, volt, cap, load, kwh, serial\n});\n\nreturn null;\n",
         "outputs": 0,
         "timeout": 0,
         "noerr": 0,
@@ -1308,7 +1309,7 @@
         "type": "function",
         "z": "c77a23eae8e0db20",
         "name": "Tibber Battery Control – Victron ESS",
-        "func": "// Tibber Battery Control -> Victron ESS\n// Automatische PI-schaling op basis van RatedPower.\n// Automatische Peak Shaving-begrenzing op basis van Victron.\n// Aantal fasen automatisch bepaald via solis_phase_type.\n// PI-berekening iedere seconde.\n// Grid-setpoint iedere 2 seconden versturen, ook bij identieke waarden.\n// Heartbeat: twee berichten van -1 W, 2 seconden uit elkaar.\n// Na 4 seconden het oorspronkelijke setpoint herstellen.\n// Node-status toont de laatst aangeboden uitgangswaarde.\n// OFF: Grid-setpoint override clear (null).\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nconst KP = 0.60, KI = 0.015, DEADBAND = 25;\n\nconst OUTPUT_INTERVAL_MS = 2000;\nconst HEARTBEAT_MS = 30000;\nconst HEARTBEAT_RESTORE_MS = 4000;\nconst MAX_AGE = 30000;\n\nconst AC_VOLTAGE = 230;\n\n// Automatisch aantal fasen bepalen\n// 2030 = 1 fase, 2050 = 3 fasen\nconst phaseType = Number(flow.get(\"solis_phase_type\")) || 2050;\nconst PHASES = phaseType === 2030 ? 1 : 3;\n\n// RatedPower: opgeslagen in eenheden van 0,1 W\nconst ratedRaw = Number(flow.get(\"solis_rated_power\")) || 0;\nconst ratedW = ratedRaw > 0 ? ratedRaw * 10 : 0;\n\n// Schaalfactor: 60 kW = basis\nconst scale = ratedW > 0 ? ratedW / 60000 : 1;\n\n// Automatisch geschaalde begrenzingen\nconst MAX_INTEGRAL = ratedW > 0\n    ? Math.round(7000 * scale) : 7000;\n\nconst MAX_CORRECTION = ratedW > 0\n    ? Math.round(120000 * scale) : 12000;\n\nconst MAX_SETPOINT = ratedW > 0\n    ? Math.round(120000 * scale) : 35000;\n\nconst MAX_STEP = ratedW > 0\n    ? Math.max(100, Math.round(3000 * scale)) : 3000;\n\nconst now = Date.now();\nconst regs = flow.get(\"solis_virtual_registers\") || {};\nconst last = context.get(\"last\") || {};\n\n// --------------------------------------------------\n// VICTRON PEAK SHAVING LIMIETEN\n// Instellingen zijn per fase in ampère.\n// 0 of ontbrekend = geen actieve begrenzing.\n// --------------------------------------------------\n\nconst inputLimitA = Number(flow.get(\"solis_ac_input_limit\"));\nconst exportLimitA = Number(flow.get(\"solis_ac_export_limit\"));\n\nconst validInputLimit = Number.isFinite(inputLimitA) && inputLimitA > 0;\nconst validExportLimit = Number.isFinite(exportLimitA) && exportLimitA > 0;\n\nconst peakImportW = validInputLimit\n    ? Math.round(inputLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\nconst peakExportW = validExportLimit\n    ? Math.round(exportLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\n// Effectieve grenzen: nooit ruimer dan MAX_SETPOINT.\nconst maxGridImportW = Math.min(MAX_SETPOINT, peakImportW);\nconst maxGridExportW = Math.min(MAX_SETPOINT, peakExportW);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nconst saveLast = () => context.set(\"last\", last);\n\nconst send = (k, v) => {\n    if (last[k] === v) return null;\n    last[k] = v;\n    saveLast();\n    return { payload: v };\n};\n\nconst sendObj = (k, o) => {\n    const s = JSON.stringify(o);\n    if (last[k] === s) return null;\n    last[k] = s;\n    saveLast();\n    return { payload: o };\n};\n\n// --------------------------------------------------\n// GRID SETPOINT + 2 SEC OUTPUT INTERVAL + HEARTBEAT\n// --------------------------------------------------\n\nconst sendSP = v => {\n\n    const changed = last.sp !== v;\n\n    // Bij een echte setpointwijziging:\n    // oude heartbeat annuleren en timer opnieuw starten.\n    if (changed) {\n        last.sp = v;\n        last.spPulseActive = false;\n        last.spPulseCount = 0;\n        last.spHeartbeatT = now;\n\n        saveLast();\n    }\n\n    // HEARTBEAT ACTIEF\n    if (last.spPulseActive) {\n\n        const pulseElapsed = now - last.spPulseT;\n\n        // Na 4 seconden het originele setpoint herstellen.\n        if (pulseElapsed >= HEARTBEAT_RESTORE_MS) {\n\n            last.spPulseActive = false;\n            last.spPulseCount = 0;\n            last.spSent = v;\n            last.spSendT = now;\n            last.spHeartbeatT = now;\n\n            saveLast();\n\n            return { payload: v };\n        }\n\n        // Tweede heartbeatbericht na 2 seconden.\n        if (\n            last.spPulseCount === 1 &&\n            pulseElapsed >= OUTPUT_INTERVAL_MS\n        ) {\n            last.spPulseCount = 2;\n            last.spSent = v - 1;\n            last.spSendT = now;\n\n            saveLast();\n\n            return { payload: v - 1 };\n        }\n\n        // Tijdens de heartbeat geen andere berichten sturen.\n        return null;\n    }\n\n    // NORMALE OUTPUT: IEDERE 2 SECONDEN\n    if (\n        now - (last.spSendT || 0) < OUTPUT_INTERVAL_MS\n    ) {\n        return null;\n    }\n\n    // HEARTBEAT STARTEN NA 30 SECONDEN ONGEWIJZIGD\n    if (\n        last.spHeartbeatT &&\n        now - last.spHeartbeatT >= HEARTBEAT_MS\n    ) {\n        last.spPulseActive = true;\n        last.spPulseCount = 1;\n        last.spPulseT = now;\n        last.spSent = v - 1;\n        last.spSendT = now;\n\n        saveLast();\n\n        // Eerste heartbeatbericht.\n        return { payload: v - 1 };\n    }\n\n    // NORMAAL SETPOINT VERSTUREN\n    // Ook wanneer de waarde niet veranderd is.\n    last.spSent = v;\n    last.spSendT = now;\n\n    if (!last.spHeartbeatT) {\n        last.spHeartbeatT = now;\n    }\n\n    saveLast();\n\n    return { payload: v };\n};\n\n// Override wissen bij OFF\nconst clearSP = () => {\n\n    if (last.sp === null) return null;\n\n    last.sp = null;\n    last.spSent = null;\n    last.spT = now;\n    last.spSendT = now;\n    last.spHeartbeatT = now;\n\n    // Eventuele heartbeat annuleren.\n    last.spPulseActive = false;\n    last.spPulseCount = 0;\n\n    saveLast();\n\n    return { payload: null };\n};\n\n// --------------------------------------------------\n// NODE STATUS\n// --------------------------------------------------\n\nconst setStatus = (fill, shape, text) => {\n    node.status({ fill, shape, text });\n};\n\n// --------------------------------------------------\n// SCHAKELAAR EN HANDMATIG GRIDSETPOINT\n// --------------------------------------------------\n\nlet enabled = flow.get(\"solis_victron_control_enabled\") === true;\n\nif (msg.topic === \"control_enable\") {\n    const v = Number(msg.payload);\n    if (v !== 0 && v !== 1) return null;\n\n    enabled = v === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\nlet manual = Number(flow.get(\"solis_manual_gridpoint\"));\nif (!Number.isFinite(manual)) manual = 200;\n\nif (msg.topic === \"setGridpoint\") {\n    const v = Number(msg.payload);\n\n    if (\n        msg.payload === null ||\n        msg.payload === \"\" ||\n        !Number.isFinite(v) ||\n        Math.abs(v) > MAX_SETPOINT\n    ) return null;\n\n    manual = v;\n}\n\nflow.set(\"solis_manual_gridpoint\", manual);\n\n// Pas regelen als opgeslagen status is teruggelezen\nif (!flow.get(\"solis_ready\")) return null;\n\n// --------------------------------------------------\n// TIBBER REMOTE DISPATCH + FAILSAFE\n// --------------------------------------------------\n\nlet exp = Number(flow.get(\"solis_dispatch_expires\")) || 0;\n\n// Timer verlopen: Remote Dispatch uitschakelen\nif (regs[44100] === 1 && exp > 0 && exp <= now) {\n    regs[44100] = 0;\n    flow.set(\"solis_virtual_registers\", regs);\n    flow.set(\"solis_dispatch_expires\", 0);\n    flow.set(\"solis_pi\", null);\n    exp = 0;\n}\n\n// Tibber actief?\nconst tibber =\n    regs[44100] === 1 &&\n    regs[44105] === 2 &&\n    (exp === 0 || exp > now);\n\n// 44108 bits 4-5: Grid Charge\nconst grid = tibber ? (Number(regs[44108]) >> 4) & 3 : 1;\n\nif (grid === 1 || grid === 2) {\n    flow.set(\"solis_disable_charge\", grid - 1);\n}\n\nconst disableCharge =\n    Number(flow.get(\"solis_disable_charge\")) === 1 ? 1 : 0;\n\n// --------------------------------------------------\n// TIBBER VERZOEK: 44106 / 44107\n// Signed 32-bit, eenheid 10 W\n// --------------------------------------------------\n\nlet r32 = (regs[44106] || 0) * 65536 + (regs[44107] || 0);\n\nif (r32 >= 2147483648) r32 -= 4294967296;\n\nconst request = r32 * 10;\n\n// --------------------------------------------------\n// INDICATOR MODBUS POWER ASK\n// --------------------------------------------------\n\nlet watts = 0, unit;\n\nif (enabled && tibber) {\n    watts = request;\n    unit = grid === 1\n        ? \"W Grid Charge ON\"\n        : (grid === 0 || grid === 2)\n            ? \"W Grid Charge OFF\"\n            : \"W Grid Charge unknown\";\n} else {\n    unit = \" Contr. \" + (enabled ? \"ON\" : \"OFF\") +\n        \" | ext. Contr. \" + (tibber ? \"ON\" : \"OFF\");\n}\n\nconst ind = sendObj(\"ind\", {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n});\n\n// --------------------------------------------------\n// UIT OF GEEN TIBBER\n// --------------------------------------------------\n\nif (!enabled || !tibber) {\n\n    flow.set(\"solis_pi\", null);\n\n    const clearMsg = clearSP();\n\n    setStatus(\n        \"grey\",\n        \"ring\",\n        (enabled ? \"Control ON, geen Tibber\" : \"OFF\") +\n        \" | override CLEAR\"\n    );\n\n    return [\n        send(\"dess\", 1),\n        clearMsg,\n        ind\n    ];\n}\n\n// --------------------------------------------------\n// ACTUELE MEETWAARDEN\n// --------------------------------------------------\n\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst g = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = ks => {\n    let s = null;\n\n    for (const k of ks) {\n        const v = g(k);\n        if (v !== null) s = (s || 0) + v;\n    }\n\n    return s;\n};\n\nconst pvW = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"]);\nconst loadW = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"]);\nconst homeW = loadW === null ? null : Math.max(0, loadW);\nconst batW = g(\"batteryW\");\n\nif (pvW === null || homeW === null) {\n    setStatus(\"yellow\", \"ring\", \"Tibber wacht op actuele PV- en huisdata\");\n    return [null, null, ind];\n}\n\n// --------------------------------------------------\n// VERMOGENSBEGRENZING BATTERIJ\n// --------------------------------------------------\n\nconst batteryLim = ratedW > 0\n    ? ratedW\n    : MAX_SETPOINT;\n\nconst target = Math.max(\n    -batteryLim,\n    Math.min(batteryLim, request)\n);\n\n// --------------------------------------------------\n// PI REGELING OP BATTERIJVERMOGEN\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\n\nlet integral = pi.i || 0;\nlet prevT = pi.t || 0;\nlet lastOut = pi.out;\n\nif (pi.req !== target || pi.src !== \"T\") {\n    integral = 0;\n    prevT = now;\n    lastOut = null;\n}\n\n// PV-overschot\nconst surplus = Math.max(0, pvW - homeW);\n\n// DisableCharge: alleen laden met PV-overschot\nconst limited = disableCharge === 1 && target > 0;\nconst goal = limited ? Math.min(target, surplus) : target;\n\nlet corrected = goal;\nconst int0 = integral;\n\nif (batW !== null) {\n\n    let err = goal - batW;\n\n    if (Math.abs(err) < DEADBAND) err = 0;\n\n    const dt = Math.max(\n        0,\n        Math.min(15, prevT ? (now - prevT) / 1000 : 1)\n    );\n\n    const P = KP * err;\n\n    const cand = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, integral + KI * err * dt)\n    );\n\n    const c = P + cand;\n\n    // Anti-windup\n    if (\n        Math.abs(c) < MAX_CORRECTION ||\n        (c > MAX_CORRECTION && err < 0) ||\n        (c < -MAX_CORRECTION && err > 0)\n    ) {\n        integral = cand;\n    }\n\n    corrected = goal + Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, P + integral)\n    );\n}\n\n// --------------------------------------------------\n// CORRECTIE NIET OP RATEDPOWER AFKAPPEN\n// --------------------------------------------------\n\ncorrected = Math.round(corrected);\n\n// DisableCharge begrenzing\nif (limited) {\n\n    const u = corrected;\n\n    corrected = Math.max(\n        0,\n        Math.min(surplus, corrected)\n    );\n\n    if (corrected !== u) integral = int0;\n}\n\ncorrected = Math.round(corrected);\n\n// --------------------------------------------------\n// VICTRON GRID SETPOINT\n// + = import\n// - = export\n// --------------------------------------------------\n\nlet sp = homeW - pvW + corrected;\n\n// Eerst begrenzen op de bestaande MAX_SETPOINT.\nsp = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, sp)\n);\n\n// Maximaal toegestane stap per seconde in de PI-berekening.\nif (lastOut !== null && lastOut !== undefined) {\n    sp = lastOut + Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, sp - lastOut)\n    );\n}\n\n// Peak Shaving begrenzing.\n// Heeft voorrang op MAX_STEP als de Victron-limiet lager wordt.\nsp = Math.max(\n    -maxGridExportW,\n    Math.min(maxGridImportW, sp)\n);\n\nsp = Math.round(sp);\n\n// --------------------------------------------------\n// PI STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_pi\", {\n    i: integral,\n    req: target,\n    src: \"T\",\n    t: now,\n    out: sp\n});\n\n// --------------------------------------------------\n// GRID OUTPUT VERZENDEN\n// --------------------------------------------------\n\nconst spMsg = sendSP(sp);\nconst outputSP = last.spSent;\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nsetStatus(\n    batW !== null ? \"green\" : \"yellow\",\n    batW !== null ? \"dot\" : \"ring\",\n\n    \"Tibber \" + Math.round(request) + \" W\" +\n    \" | accu \" + (batW !== null ? Math.round(batW) + \" W\" : \"GEEN FEEDBACK\") +\n    \" | PV-overschot \" + Math.round(surplus) + \" W\" +\n    \" | gridsetpoint \" + (\n        outputSP !== null && outputSP !== undefined\n            ? Math.round(outputSP) + \" W\"\n            : \"CLEAR\"\n    ) +\n    (last.spPulseActive ? \" | HEARTBEAT\" : \"\") +\n    \" | Peak \" + PHASES + \"F\" +\n    \" import \" + Math.round(maxGridImportW) + \" W\" +\n    \" export \" + Math.round(maxGridExportW) + \" W\" +\n    \" | RatedPower \" + Math.round(ratedW) + \" W\" +\n    \" | MAXCorrection \" + MAX_CORRECTION + \" W\" +\n    \" | DisableCharge \" + disableCharge\n);\n\nreturn [\n    send(\"dess\", 0),\n    spMsg,\n    ind\n];",
+        "func": "\n// Tibber Battery Control -> Victron ESS\n// Automatische PI-schaling op basis van RatedPower.\n// Automatische Peak Shaving-begrenzing op basis van Victron.\n// Aantal fasen automatisch bepaald via solis_phase_type.\n// PI-berekening iedere seconde.\n// Grid-setpoint iedere 2 seconden versturen, ook bij identieke waarden.\n// Heartbeat: twee berichten van -1 W, 2 seconden uit elkaar.\n// Na 4 seconden het oorspronkelijke setpoint herstellen.\n// Node-status toont de laatst aangeboden uitgangswaarde.\n// OFF: Grid-setpoint override clear (null).\n\n// --------------------------------------------------\n// INSTELLINGEN\n// --------------------------------------------------\n\nconst KP = 0.60, KI = 0.015, DEADBAND = 25;\n\nconst OUTPUT_INTERVAL_MS = 2000;\nconst HEARTBEAT_MS = 30000;\nconst HEARTBEAT_RESTORE_MS = 4000;\nconst MAX_AGE = 30000;\n\nconst AC_VOLTAGE = 230;\n\n// Automatisch aantal fasen bepalen\n// 2030 = 1 fase, 2050 = 3 fasen\nconst phaseType = Number(flow.get(\"solis_phase_type\")) || 2050;\nconst PHASES = phaseType === 2030 ? 1 : 3;\n\n// RatedPower: opgeslagen in eenheden van 0,1 W\nconst ratedRaw = Number(flow.get(\"solis_rated_power\")) || 0;\nconst ratedW = ratedRaw > 0 ? ratedRaw * 10 : 0;\n\n// Schaalfactor: 60 kW = basis\nconst scale = ratedW > 0 ? ratedW / 60000 : 1;\n\n// Automatisch geschaalde begrenzingen\nconst MAX_INTEGRAL = ratedW > 0\n    ? Math.round(7000 * scale) : 7000;\n\nconst MAX_CORRECTION = ratedW > 0\n    ? Math.round(120000 * scale) : 12000;\n\nconst MAX_SETPOINT = ratedW > 0\n    ? Math.round(120000 * scale) : 35000;\n\nconst MAX_STEP = ratedW > 0\n    ? Math.max(100, Math.round(3000 * scale)) : 3000;\n\nconst now = Date.now();\nconst regs = flow.get(\"solis_virtual_registers\") || {};\nconst last = context.get(\"last\") || {};\n\n// --------------------------------------------------\n// VICTRON PEAK SHAVING LIMIETEN\n// Instellingen zijn per fase in ampère.\n// 0 of ontbrekend = geen actieve begrenzing.\n// --------------------------------------------------\n\nconst inputLimitA = Number(flow.get(\"solis_ac_input_limit\"));\nconst exportLimitA = Number(flow.get(\"solis_ac_export_limit\"));\n\nconst validInputLimit = Number.isFinite(inputLimitA) && inputLimitA > 0;\nconst validExportLimit = Number.isFinite(exportLimitA) && exportLimitA > 0;\n\nconst peakImportW = validInputLimit\n    ? Math.round(inputLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\nconst peakExportW = validExportLimit\n    ? Math.round(exportLimitA * AC_VOLTAGE * PHASES)\n    : MAX_SETPOINT;\n\n// Effectieve grenzen: nooit ruimer dan MAX_SETPOINT.\nconst maxGridImportW = Math.min(MAX_SETPOINT, peakImportW);\nconst maxGridExportW = Math.min(MAX_SETPOINT, peakExportW);\n\n// --------------------------------------------------\n// UITGANGEN\n// --------------------------------------------------\n\nconst saveLast = () => context.set(\"last\", last);\n\nconst send = (k, v) => {\n    if (last[k] === v) return null;\n    last[k] = v;\n    saveLast();\n    return { payload: v };\n};\n\nconst sendObj = (k, o) => {\n    const s = JSON.stringify(o);\n    if (last[k] === s) return null;\n    last[k] = s;\n    saveLast();\n    return { payload: o };\n};\n\n// --------------------------------------------------\n// GRID SETPOINT + 2 SEC OUTPUT INTERVAL + HEARTBEAT\n// --------------------------------------------------\n\nconst sendSP = v => {\n\n    const changed = last.sp !== v;\n\n    // Bij een echte setpointwijziging:\n    // oude heartbeat annuleren en timer opnieuw starten.\n    if (changed) {\n        last.sp = v;\n        last.spPulseActive = false;\n        last.spPulseCount = 0;\n        last.spHeartbeatT = now;\n\n        saveLast();\n    }\n\n    // HEARTBEAT ACTIEF\n    if (last.spPulseActive) {\n\n        const pulseElapsed = now - last.spPulseT;\n\n        // Na 4 seconden het originele setpoint herstellen.\n        if (pulseElapsed >= HEARTBEAT_RESTORE_MS) {\n\n            last.spPulseActive = false;\n            last.spPulseCount = 0;\n            last.spSent = v;\n            last.spSendT = now;\n            last.spHeartbeatT = now;\n\n            saveLast();\n\n            return { payload: v };\n        }\n\n        // Tweede heartbeatbericht na 2 seconden.\n        if (\n            last.spPulseCount === 1 &&\n            pulseElapsed >= OUTPUT_INTERVAL_MS\n        ) {\n            last.spPulseCount = 2;\n            last.spSent = v - 1;\n            last.spSendT = now;\n\n            saveLast();\n\n            return { payload: v - 1 };\n        }\n\n        // Tijdens de heartbeat geen andere berichten sturen.\n        return null;\n    }\n\n    // NORMALE OUTPUT: IEDERE 2 SECONDEN\n    if (\n        now - (last.spSendT || 0) < OUTPUT_INTERVAL_MS\n    ) {\n        return null;\n    }\n\n    // HEARTBEAT STARTEN NA 30 SECONDEN ONGEWIJZIGD\n    if (\n        last.spHeartbeatT &&\n        now - last.spHeartbeatT >= HEARTBEAT_MS\n    ) {\n        last.spPulseActive = true;\n        last.spPulseCount = 1;\n        last.spPulseT = now;\n        last.spSent = v - 1;\n        last.spSendT = now;\n\n        saveLast();\n\n        // Eerste heartbeatbericht.\n        return { payload: v - 1 };\n    }\n\n    // NORMAAL SETPOINT VERSTUREN\n    // Ook wanneer de waarde niet veranderd is.\n    last.spSent = v;\n    last.spSendT = now;\n\n    if (!last.spHeartbeatT) {\n        last.spHeartbeatT = now;\n    }\n\n    saveLast();\n\n    return { payload: v };\n};\n\n// Override wissen bij OFF\nconst clearSP = () => {\n\n    if (last.sp === null) return null;\n\n    last.sp = null;\n    last.spSent = null;\n    last.spT = now;\n    last.spSendT = now;\n    last.spHeartbeatT = now;\n\n    // Eventuele heartbeat annuleren.\n    last.spPulseActive = false;\n    last.spPulseCount = 0;\n\n    saveLast();\n\n    return { payload: null };\n};\n\n// --------------------------------------------------\n// NODE STATUS\n// --------------------------------------------------\n\nconst setStatus = (fill, shape, text) => {\n    node.status({ fill, shape, text });\n};\n\n// --------------------------------------------------\n// SCHAKELAAR\n// --------------------------------------------------\n\nlet enabled = flow.get(\"solis_victron_control_enabled\") === true;\n\nif (msg.topic === \"control_enable\") {\n    const v = Number(msg.payload);\n    if (v !== 0 && v !== 1) return null;\n\n    enabled = v === 1;\n    flow.set(\"solis_victron_control_enabled\", enabled);\n}\n\n// Pas regelen als opgeslagen status is teruggelezen\nif (!flow.get(\"solis_ready\")) return null;\n\n// --------------------------------------------------\n// TIBBER REMOTE DISPATCH + FAILSAFE\n// --------------------------------------------------\n\nlet exp = Number(flow.get(\"solis_dispatch_expires\")) || 0;\n\n// Timer verlopen: Remote Dispatch uitschakelen\nif (regs[44100] === 1 && exp > 0 && exp <= now) {\n    regs[44100] = 0;\n    flow.set(\"solis_virtual_registers\", regs);\n    flow.set(\"solis_dispatch_expires\", 0);\n    flow.set(\"solis_pi\", null);\n    exp = 0;\n}\n\n// Tibber actief?\nconst tibber =\n    regs[44100] === 1 &&\n    regs[44105] === 2 &&\n    (exp === 0 || exp > now);\n\n// 44108 bits 4-5: Grid Charge\nconst grid = tibber ? (Number(regs[44108]) >> 4) & 3 : 1;\n\nif (grid === 1 || grid === 2) {\n    flow.set(\"solis_disable_charge\", grid - 1);\n}\n\nconst disableCharge =\n    Number(flow.get(\"solis_disable_charge\")) === 1 ? 1 : 0;\n\n// --------------------------------------------------\n// TIBBER VERZOEK: 44106 / 44107\n// Signed 32-bit, eenheid 10 W\n// --------------------------------------------------\n\nlet r32 = (regs[44106] || 0) * 65536 + (regs[44107] || 0);\n\nif (r32 >= 2147483648) r32 -= 4294967296;\n\nconst request = r32 * 10;\n\n// --------------------------------------------------\n// INDICATOR MODBUS POWER ASK\n// --------------------------------------------------\n\nlet watts = 0, unit;\n\nif (enabled && tibber) {\n    watts = request;\n    unit = grid === 1\n        ? \"W Grid Charge ON\"\n        : (grid === 0 || grid === 2)\n            ? \"W Grid Charge OFF\"\n            : \"W Grid Charge unknown\";\n} else {\n    unit = \" Contr. \" + (enabled ? \"ON\" : \"OFF\") +\n        \" | ext. Contr. \" + (tibber ? \"ON\" : \"OFF\");\n}\n\nconst ind = sendObj(\"ind\", {\n    \"/GenericInput/0/Value\": watts,\n    \"/GenericInput/0/Status\": 0,\n    \"/GenericInput/0/Settings/Unit\": unit\n});\n\n// --------------------------------------------------\n// UIT OF GEEN TIBBER\n// --------------------------------------------------\n\nif (!enabled || !tibber) {\n\n    flow.set(\"solis_pi\", null);\n\n    const clearMsg = clearSP();\n\n    setStatus(\n        \"grey\",\n        \"ring\",\n        (enabled ? \"Control ON, geen Tibber\" : \"OFF\") +\n        \" | override CLEAR\"\n    );\n\n    return [\n        send(\"dess\", 1),\n        clearMsg,\n        ind\n    ];\n}\n\n// --------------------------------------------------\n// ACTUELE MEETWAARDEN\n// --------------------------------------------------\n\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst g = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = ks => {\n    let s = null;\n\n    for (const k of ks) {\n        const v = g(k);\n        if (v !== null) s = (s || 0) + v;\n    }\n\n    return s;\n};\n\nconst pvW = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"]);\nconst loadW = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"]);\nconst homeW = loadW === null ? null : Math.max(0, loadW);\nconst batW = g(\"batteryW\");\n\nif (pvW === null || homeW === null) {\n    setStatus(\"yellow\", \"ring\", \"Tibber wacht op actuele PV- en huisdata\");\n    return [null, null, ind];\n}\n\n// --------------------------------------------------\n// VERMOGENSBEGRENZING BATTERIJ\n// --------------------------------------------------\n\nconst batteryLim = ratedW > 0\n    ? ratedW\n    : MAX_SETPOINT;\n\nconst target = Math.max(\n    -batteryLim,\n    Math.min(batteryLim, request)\n);\n\n// --------------------------------------------------\n// PI REGELING OP BATTERIJVERMOGEN\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\n\nlet integral = pi.i || 0;\nlet prevT = pi.t || 0;\nlet lastOut = pi.out;\n\nif (pi.req !== target || pi.src !== \"T\") {\n    integral = 0;\n    prevT = now;\n    lastOut = null;\n}\n\n// PV-overschot\nconst surplus = Math.max(0, pvW - homeW);\n\n// DisableCharge: alleen laden met PV-overschot\nconst limited = disableCharge === 1 && target > 0;\nconst goal = limited ? Math.min(target, surplus) : target;\n\nlet corrected = goal;\nconst int0 = integral;\n\nif (batW !== null) {\n\n    let err = goal - batW;\n\n    if (Math.abs(err) < DEADBAND) err = 0;\n\n    const dt = Math.max(\n        0,\n        Math.min(15, prevT ? (now - prevT) / 1000 : 1)\n    );\n\n    const P = KP * err;\n\n    const cand = Math.max(\n        -MAX_INTEGRAL,\n        Math.min(MAX_INTEGRAL, integral + KI * err * dt)\n    );\n\n    const c = P + cand;\n\n    // Anti-windup\n    if (\n        Math.abs(c) < MAX_CORRECTION ||\n        (c > MAX_CORRECTION && err < 0) ||\n        (c < -MAX_CORRECTION && err > 0)\n    ) {\n        integral = cand;\n    }\n\n    corrected = goal + Math.max(\n        -MAX_CORRECTION,\n        Math.min(MAX_CORRECTION, P + integral)\n    );\n}\n\n// --------------------------------------------------\n// CORRECTIE NIET OP RATEDPOWER AFKAPPEN\n// --------------------------------------------------\n\ncorrected = Math.round(corrected);\n\n// DisableCharge begrenzing\nif (limited) {\n\n    const u = corrected;\n\n    corrected = Math.max(\n        0,\n        Math.min(surplus, corrected)\n    );\n\n    if (corrected !== u) integral = int0;\n}\n\ncorrected = Math.round(corrected);\n\n// --------------------------------------------------\n// VICTRON GRID SETPOINT\n// + = import\n// - = export\n// --------------------------------------------------\n\nlet sp = homeW - pvW + corrected;\n\n// Eerst begrenzen op de bestaande MAX_SETPOINT.\nsp = Math.max(\n    -MAX_SETPOINT,\n    Math.min(MAX_SETPOINT, sp)\n);\n\n// Maximaal toegestane stap per seconde in de PI-berekening.\nif (lastOut !== null && lastOut !== undefined) {\n    sp = lastOut + Math.max(\n        -MAX_STEP,\n        Math.min(MAX_STEP, sp - lastOut)\n    );\n}\n\n// Peak Shaving begrenzing.\n// Heeft voorrang op MAX_STEP als de Victron-limiet lager wordt.\nsp = Math.max(\n    -maxGridExportW,\n    Math.min(maxGridImportW, sp)\n);\n\nsp = Math.round(sp);\n\n// --------------------------------------------------\n// PI STATUS OPSLAAN\n// --------------------------------------------------\n\nflow.set(\"solis_pi\", {\n    i: integral,\n    req: target,\n    src: \"T\",\n    t: now,\n    out: sp\n});\n\n// --------------------------------------------------\n// GRID OUTPUT VERZENDEN\n// --------------------------------------------------\n\nconst spMsg = sendSP(sp);\nconst outputSP = last.spSent;\n\n// --------------------------------------------------\n// STATUS\n// --------------------------------------------------\n\nsetStatus(\n    batW !== null ? \"green\" : \"yellow\",\n    batW !== null ? \"dot\" : \"ring\",\n\n    \"Tibber \" + Math.round(request) + \" W\" +\n    \" | accu \" + (batW !== null ? Math.round(batW) + \" W\" : \"GEEN FEEDBACK\") +\n    \" | PV-overschot \" + Math.round(surplus) + \" W\" +\n    \" | gridsetpoint \" + (\n        outputSP !== null && outputSP !== undefined\n            ? Math.round(outputSP) + \" W\"\n            : \"CLEAR\"\n    ) +\n    (last.spPulseActive ? \" | HEARTBEAT\" : \"\") +\n    \" | Peak \" + PHASES + \"F\" +\n    \" import \" + Math.round(maxGridImportW) + \" W\" +\n    \" export \" + Math.round(maxGridExportW) + \" W\" +\n    \" | RatedPower \" + Math.round(ratedW) + \" W\" +\n    \" | MAXCorrection \" + MAX_CORRECTION + \" W\" +\n    \" | DisableCharge \" + disableCharge\n);\n\nreturn [\n    send(\"dess\", 0),\n    spMsg,\n    ind\n];\n",
         "outputs": 3,
         "timeout": 0,
         "noerr": 0,
@@ -1319,7 +1320,7 @@
         "y": 280,
         "wires": [
             [
-                "258831b0f77d374c"
+                "sp_out_dess"
             ],
             [
                 "6ad313772437692c"
@@ -1328,50 +1329,6 @@
                 "195699c4f8c9a4ce"
             ]
         ]
-    },
-    {
-        "id": "258831b0f77d374c",
-        "type": "victron-output-dess",
-        "z": "c77a23eae8e0db20",
-        "outputs": 0,
-        "service": "com.victronenergy.settings",
-        "path": "/Settings/DynamicEss/Mode",
-        "serviceObj": {
-            "service": "com.victronenergy.settings",
-            "name": "Venus settings",
-            "communityTag": "dess"
-        },
-        "pathObj": {
-            "path": "/Settings/DynamicEss/Mode",
-            "type": "enum",
-            "name": "Dynamic ESS mode",
-            "enum": {
-                "0": "Off",
-                "1": "Auto",
-                "4": "Node-RED"
-            },
-            "mode": "both"
-        },
-        "name": "DESS mode",
-        "onlyChanges": true,
-        "roundValues": "no",
-        "rateLimit": 0,
-        "conditionalMode": false,
-        "condition1Operator": ">",
-        "condition1HysteresisEnabled": false,
-        "condition1HysteresisThreshold": "",
-        "condition2Enabled": false,
-        "condition2Service": "",
-        "condition2Path": "",
-        "condition2Operator": ">",
-        "logicOperator": "AND",
-        "outputTrue": "true",
-        "outputFalse": "false",
-        "outputOnChange": false,
-        "debounce": 2000,
-        "x": 1670,
-        "y": 140,
-        "wires": []
     },
     {
         "id": "6ad313772437692c",
@@ -1416,7 +1373,7 @@
         "type": "victron-virtual-indicator",
         "z": "c77a23eae8e0db20",
         "name": "Modbus Power ask",
-        "customname": "5. Modbus Battery Power Ask",
+        "customname": "2. Modbus Battery Power Ask",
         "group": "Modbus",
         "indicator_type": 1,
         "unit": "W",
@@ -1443,38 +1400,12 @@
         "wires": []
     },
     {
-        "id": "d66d8dd086fe351c",
-        "type": "victron-virtual-switch",
-        "z": "c77a23eae8e0db20",
-        "name": "1 or 3 Phase system",
-        "outputs": 2,
-        "switch_1_type": "6",
-        "switch_1_initial": 0,
-        "switch_1_label": "[\"3 Phase\",\"1 Phase\"]",
-        "switch_1_customname": "0. 1 Phase or 3 Phase system",
-        "switch_1_group": "Modbus",
-        "switch_1_include_measurement": false,
-        "switch_1_rgb_color_wheel": false,
-        "switch_1_cct_wheel": false,
-        "switch_1_rgb_white_dimmer": false,
-        "switch_1_show_ui_input": 1,
-        "switch_1_passthrough_mode": "auto_only",
-        "x": 1160,
-        "y": 640,
-        "wires": [
-            [],
-            [
-                "63dcd956b9df2154"
-            ]
-        ]
-    },
-    {
         "id": "f04d99792b745c84",
         "type": "victron-virtual-switch",
         "z": "c77a23eae8e0db20",
         "name": "Modbus ESS Control",
         "outputs": 2,
-        "switch_1_type": 1,
+        "switch_1_type": "1",
         "switch_1_initial": 0,
         "switch_1_label": "",
         "switch_1_customname": "1. Modbus ESS Control",
@@ -1491,69 +1422,6 @@
             [],
             [
                 "a9c454115468ec86"
-            ]
-        ]
-    },
-    {
-        "id": "40165b22184cf9ee",
-        "type": "victron-virtual-switch",
-        "z": "c77a23eae8e0db20",
-        "name": "Modbus ESS setpoint",
-        "outputs": 3,
-        "switch_1_type": "8",
-        "switch_1_min": "-10000",
-        "switch_1_max": "10000",
-        "switch_1_initial": 0,
-        "switch_1_label": "",
-        "switch_1_unit": "Watt",
-        "switch_1_step": 50,
-        "switch_1_customname": "2. default Grid Setpoint in DESS mode (W)",
-        "switch_1_group": "Modbus",
-        "switch_1_include_measurement": false,
-        "switch_1_rgb_color_wheel": false,
-        "switch_1_cct_wheel": false,
-        "switch_1_rgb_white_dimmer": false,
-        "switch_1_show_ui_input": 1,
-        "switch_1_passthrough_mode": "auto_only",
-        "x": 1160,
-        "y": 500,
-        "wires": [
-            [],
-            [],
-            [
-                "45e5d8bdf8993f54",
-                "4fceae9ca4ae6fa3"
-            ]
-        ]
-    },
-    {
-        "id": "9415278f9e2beb07",
-        "type": "victron-virtual-switch",
-        "z": "c77a23eae8e0db20",
-        "name": "Modbus Charge/Discharge power",
-        "outputs": 3,
-        "switch_1_type": 8,
-        "switch_1_min": "3000",
-        "switch_1_max": "60000",
-        "switch_1_initial": 0,
-        "switch_1_label": "",
-        "switch_1_unit": "Watt",
-        "switch_1_step": 500,
-        "switch_1_customname": "4. Modbus Battery Max Charge/Discharge power",
-        "switch_1_group": "Modbus",
-        "switch_1_include_measurement": false,
-        "switch_1_rgb_color_wheel": false,
-        "switch_1_cct_wheel": false,
-        "switch_1_rgb_white_dimmer": false,
-        "switch_1_show_ui_input": 1,
-        "switch_1_passthrough_mode": "auto_only",
-        "x": 1180,
-        "y": 580,
-        "wires": [
-            [],
-            [],
-            [
-                "94aa98c9f78d91bc"
             ]
         ]
     },
@@ -1576,8 +1444,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 1450,
-        "y": 640,
+        "x": 670,
+        "y": 1180,
         "wires": [
             [
                 "fee6d40a2e8d4265"
@@ -1612,33 +1480,6 @@
         ]
     },
     {
-        "id": "45e5d8bdf8993f54",
-        "type": "change",
-        "z": "c77a23eae8e0db20",
-        "name": "Tag setGridpoint",
-        "rules": [
-            {
-                "t": "set",
-                "p": "topic",
-                "pt": "msg",
-                "to": "setGridpoint",
-                "tot": "str"
-            }
-        ],
-        "action": "",
-        "property": "",
-        "from": "",
-        "to": "",
-        "reg": false,
-        "x": 1440,
-        "y": 500,
-        "wires": [
-            [
-                "9f433973337b854b"
-            ]
-        ]
-    },
-    {
         "id": "94aa98c9f78d91bc",
         "type": "change",
         "z": "c77a23eae8e0db20",
@@ -1657,8 +1498,8 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 1470,
-        "y": 580,
+        "x": 630,
+        "y": 1120,
         "wires": [
             [
                 "fee6d40a2e8d4265"
@@ -1666,52 +1507,13 @@
         ]
     },
     {
-        "id": "4fceae9ca4ae6fa3",
-        "type": "victron-output-ess",
-        "z": "c77a23eae8e0db20",
-        "outputs": 0,
-        "service": "com.victronenergy.settings",
-        "path": "/Settings/CGwacs/AcPowerSetPoint",
-        "serviceObj": {
-            "service": "com.victronenergy.settings",
-            "name": "Venus settings",
-            "communityTag": "ess"
-        },
-        "pathObj": {
-            "path": "/Settings/CGwacs/AcPowerSetPoint",
-            "type": "integer",
-            "name": "Grid set-point (W)",
-            "mode": "both"
-        },
-        "name": "Grid set-point (instelling)",
-        "onlyChanges": true,
-        "roundValues": "no",
-        "rateLimit": 0,
-        "conditionalMode": false,
-        "condition1Operator": ">",
-        "condition1HysteresisEnabled": false,
-        "condition1HysteresisThreshold": "",
-        "condition2Enabled": false,
-        "condition2Service": "",
-        "condition2Path": "",
-        "condition2Operator": ">",
-        "logicOperator": "AND",
-        "outputTrue": "true",
-        "outputFalse": "false",
-        "outputOnChange": false,
-        "debounce": 2000,
-        "x": 1850,
-        "y": 540,
-        "wires": []
-    },
-    {
         "id": "ca8bf7ec47fcd3fd",
         "type": "comment",
         "z": "c77a23eae8e0db20",
         "name": "Instellingen bewaren in 1 bestand (alleen schrijven bij wijziging)",
         "info": "",
-        "x": 1150,
-        "y": 700,
+        "x": 1250,
+        "y": 580,
         "wires": []
     },
     {
@@ -1731,8 +1533,8 @@
         "topic": "",
         "payload": "",
         "payloadType": "date",
-        "x": 1130,
-        "y": 750,
+        "x": 1230,
+        "y": 630,
         "wires": [
             [
                 "956d8d7a72fbe713"
@@ -1744,15 +1546,15 @@
         "type": "function",
         "z": "c77a23eae8e0db20",
         "name": "Save state (alleen bij wijziging)",
-        "func": "\n// Bewaart de 4 instellingen in 1 bestand; schrijft alleen als er iets veranderd is.\nif (!flow.get(\"solis_ready\")) return null;\nconst s = JSON.stringify({\n    c: flow.get(\"solis_victron_control_enabled\") === true ? 1 : 0,\n    g: Number(flow.get(\"solis_manual_gridpoint\")) || 0,\n    r: (Number(flow.get(\"solis_rated_power\")) || 0) * 10,\n    p: Number(flow.get(\"solis_phase_type\")) === 2030 ? 1 : 0\n});\nif (s === context.get(\"last\")) return null;\ncontext.set(\"last\", s);\nreturn { payload: s };\n",
+        "func": "// Bewaart Control Enable in 1 bestand;\n// schrijft alleen als er iets veranderd is.\n\nif (!flow.get(\"solis_ready\")) return null;\n\nconst s = JSON.stringify({\n    c: flow.get(\"solis_victron_control_enabled\") === true ? 1 : 0\n});\n\nif (s === context.get(\"last\")) return null;\n\ncontext.set(\"last\", s);\n\nreturn { payload: s };",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1340,
-        "y": 750,
+        "x": 1440,
+        "y": 630,
         "wires": [
             [
                 "d0cfc036653eb9be"
@@ -1770,8 +1572,8 @@
         "createDir": false,
         "overwriteFile": "true",
         "encoding": "none",
-        "x": 1580,
-        "y": 750,
+        "x": 1680,
+        "y": 630,
         "wires": [
             []
         ]
@@ -1842,8 +1644,8 @@
         "topic": "fallback",
         "payload": "",
         "payloadType": "str",
-        "x": 1130,
-        "y": 870,
+        "x": 1070,
+        "y": 880,
         "wires": [
             [
                 "d369dc8a06eb1f1d"
@@ -1855,27 +1657,18 @@
         "type": "function",
         "z": "c77a23eae8e0db20",
         "name": "Restore state",
-        "func": "\n// Herstelt de 4 instellingen na (her)start en zet de Victron virtual switches gelijk.\nif (msg.topic === \"fallback\" && flow.get(\"solis_ready\")) return null;   // bestand is al gelezen\n\nlet s = {};\nif (msg.topic !== \"fallback\") {\n    try { s = JSON.parse(msg.payload); } catch (e) { node.warn(\"solis_state.json ongeldig: \" + e.message); }\n}\nconst c = s.c === 1 ? 1 : 0;\nlet gp = Number(s.g);\nif (!Number.isFinite(gp) || Math.abs(gp) > 10000) gp = 0;\nconst r = Number(s.r) >= 3000 && Number(s.r) <= 60000 ? Number(s.r) : null;\nconst p = s.p === 1 ? 1 : 0;\n\nflow.set(\"solis_victron_control_enabled\", c === 1);\nflow.set(\"solis_manual_gridpoint\", gp);\nflow.set(\"solis_phase_type\", p === 1 ? 2030 : 2050);\nif (r !== null) flow.set(\"solis_rated_power\", Math.round(r / 10));\nflow.set(\"solis_ready\", true);\n\nnode.status({ fill: \"green\", shape: \"dot\", text: (c ? \"Control ON\" : \"Control OFF\") + \" | grid \" + gp + \" W | \" + (p ? \"1\" : \"3\") + \" fase\" });\nreturn [{ payload: c }, { payload: gp }, r !== null ? { payload: r } : null, { payload: p }];\n",
-        "outputs": 4,
+        "func": "\n// Herstelt Control Enable na (her)start.\n// RatedPower en Phase worden rechtstreeks uit Victron gelezen.\n\n// Bestand is al gelezen.\nif (msg.topic === \"fallback\" && flow.get(\"solis_ready\")) return null;\n\nlet s = {};\n\nif (msg.topic !== \"fallback\") {\n    try {\n        s = JSON.parse(msg.payload);\n    } catch (e) {\n        node.warn(\"solis_state.json ongeldig: \" + e.message);\n    }\n}\n\n// Control Enable\nconst c = s.c === 1 ? 1 : 0;\n\n// Flow-instelling herstellen\nflow.set(\"solis_victron_control_enabled\", c === 1);\nflow.set(\"solis_ready\", true);\n\n// Node-status\nnode.status({\n    fill: \"green\",\n    shape: \"dot\",\n    text: c ? \"Control ON\" : \"Control OFF\"\n});\n\n// Output 1 = Control Enable\nreturn [\n    { payload: c }\n];\n",
+        "outputs": 1,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 790,
-        "y": 700,
+        "x": 890,
+        "y": 440,
         "wires": [
             [
                 "f04d99792b745c84"
-            ],
-            [
-                "40165b22184cf9ee"
-            ],
-            [
-                "9415278f9e2beb07"
-            ],
-            [
-                "d66d8dd086fe351c"
             ]
         ]
     },
@@ -1886,7 +1679,7 @@
         "name": "Dashboard",
         "info": "",
         "x": 160,
-        "y": 1180,
+        "y": 1280,
         "wires": []
     },
     {
@@ -1907,7 +1700,7 @@
         "payload": "",
         "payloadType": "date",
         "x": 160,
-        "y": 1230,
+        "y": 1330,
         "wires": [
             [
                 "86651a33fe4c353f"
@@ -1927,7 +1720,7 @@
         "finalize": "",
         "libs": [],
         "x": 400,
-        "y": 1230,
+        "y": 1330,
         "wires": [
             [
                 "308dba6d9747eddd"
@@ -1953,7 +1746,7 @@
         "templateScope": "local",
         "className": "",
         "x": 640,
-        "y": 1230,
+        "y": 1330,
         "wires": [
             [
                 "8f138f28e1074602"
@@ -1973,7 +1766,7 @@
         "finalize": "",
         "libs": [],
         "x": 870,
-        "y": 1230,
+        "y": 1330,
         "wires": []
     },
     {
@@ -1988,8 +1781,8 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 1390,
-        "y": 1000,
+        "x": 1770,
+        "y": 680,
         "wires": []
     },
     {
@@ -2004,8 +1797,8 @@
         "winHide": false,
         "oldrc": false,
         "name": "",
-        "x": 1090,
-        "y": 1000,
+        "x": 1470,
+        "y": 680,
         "wires": [
             [
                 "5d285815fc511311"
@@ -2035,8 +1828,8 @@
         "topic": "",
         "payload": "",
         "payloadType": "date",
-        "x": 830,
-        "y": 1000,
+        "x": 1210,
+        "y": 680,
         "wires": [
             [
                 "e3b7e98f73c6a4ee"
@@ -2170,6 +1963,120 @@
         ]
     },
     {
+        "id": "cd0a2042c9661b4f",
+        "type": "victron-input-custom",
+        "z": "c77a23eae8e0db20",
+        "outputs": 1,
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Ac/NumberOfPhases",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/10000/140-100/100 (276)"
+        },
+        "pathObj": {
+            "path": "/Ac/NumberOfPhases",
+            "name": "/Ac/NumberOfPhases",
+            "type": "number",
+            "value": 3
+        },
+        "name": "",
+        "onlyChanges": false,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 310,
+        "y": 1180,
+        "wires": [
+            [
+                "63dcd956b9df2154"
+            ]
+        ]
+    },
+    {
+        "id": "f2d394dbf29fd8a4",
+        "type": "victron-input-custom",
+        "z": "c77a23eae8e0db20",
+        "outputs": 1,
+        "service": "com.victronenergy.vebus/276",
+        "path": "/Ac/Out/NominalInverterPower",
+        "serviceObj": {
+            "service": "com.victronenergy.vebus/276",
+            "name": "MultiPlus-II 48/10000/140-100/100 (276)"
+        },
+        "pathObj": {
+            "path": "/Ac/Out/NominalInverterPower",
+            "name": "/Ac/Out/NominalInverterPower",
+            "type": "number",
+            "value": 49800
+        },
+        "name": "",
+        "onlyChanges": false,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "debounce": "2000",
+        "x": 260,
+        "y": 1120,
+        "wires": [
+            [
+                "94aa98c9f78d91bc"
+            ]
+        ]
+    },
+    {
+        "id": "sp_out_dess",
+        "type": "victron-output-dess",
+        "z": "c77a23eae8e0db20",
+        "outputs": 0,
+        "service": "com.victronenergy.settings",
+        "path": "/Settings/DynamicEss/Mode",
+        "serviceObj": {
+            "service": "com.victronenergy.settings",
+            "name": "Venus settings",
+            "communityTag": "dess"
+        },
+        "pathObj": {
+            "path": "/Settings/DynamicEss/Mode",
+            "type": "enum",
+            "name": "Dynamic ESS mode",
+            "enum": {
+                "0": "Off",
+                "1": "Auto",
+                "4": "Node-RED"
+            },
+            "mode": "both"
+        },
+        "name": "DESS mode",
+        "onlyChanges": true,
+        "roundValues": "no",
+        "rateLimit": 0,
+        "conditionalMode": false,
+        "condition1Operator": ">",
+        "condition1HysteresisEnabled": false,
+        "condition1HysteresisThreshold": "",
+        "condition2Enabled": false,
+        "condition2Service": "",
+        "condition2Path": "",
+        "condition2Operator": ">",
+        "logicOperator": "AND",
+        "outputTrue": "true",
+        "outputFalse": "false",
+        "outputOnChange": false,
+        "debounce": 2000,
+        "x": 1810,
+        "y": 140,
+        "wires": []
+    },
+    {
         "id": "64e0dba3f2e54eb8",
         "type": "ui-group",
         "name": "Live energiemetingen",
@@ -2259,7 +2166,7 @@
         }
     },
     {
-        "id": "04f4bdd8f3a5f526",
+        "id": "fa5911f96b2e5adf",
         "type": "global-config",
         "env": [],
         "modules": {
