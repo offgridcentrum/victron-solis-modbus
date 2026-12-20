@@ -833,6 +833,14 @@ The simulated firmware identification values are an emulation profile and are no
 
 The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
+## License
+
+This project is released under the MIT License.
+
+## Acknowledgements
+
+Developed to make live Victron GX measurements available to Solis-compatible Modbus TCP clients.
+
 ## V3.2 implementation details — 20 December 2026
 
 This section describes the implementation in the V3.2 branch JSON. Compared with V3.1, this version adds the MultiPlus VE.Bus GridLimit as a fallback for the Peak Shaving import and export limits, independently per direction, and uses KP = 0.50.
@@ -932,11 +940,3 @@ Previous versions may have changed the ESS Grid Setpoint configuration directly.
 Make sure the configured ESS Grid Setpoint has not retained an unintended value from a previous version.
 
 The V3.1 control functions must be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
-
-## License
-
-This project is released under the MIT License.
-
-## Acknowledgements
-
-Developed to make live Victron GX measurements available to Solis-compatible Modbus TCP clients.
