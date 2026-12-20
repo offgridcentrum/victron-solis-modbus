@@ -1114,7 +1114,7 @@
         "outputTrue": "true",
         "outputFalse": "false",
         "debounce": "2000",
-        "x": 190,
+        "x": 260,
         "y": 900,
         "wires": [
             [
@@ -1177,8 +1177,8 @@
         "outputTrue": "true",
         "outputFalse": "false",
         "debounce": "2000",
-        "x": 190,
-        "y": 940,
+        "x": 110,
+        "y": 920,
         "wires": [
             [
                 "2e190103d9ca08c3"
@@ -2228,7 +2228,7 @@
         }
     },
     {
-        "id": "134f027fba6aa41c",
+        "id": "b3cccec249448d37",
         "type": "global-config",
         "env": [],
         "modules": {
