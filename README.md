@@ -2,7 +2,7 @@
 
 A Node-RED based virtual Solis S6-EH1P / S6-EH3P Modbus TCP interface using live data from a Victron GX device running Venus OS.
 
-This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. In addition to the Modbus proxy, the Node-RED flow includes an active ESS control layer. It interprets Tibber Remote Dispatch commands and, when the central Modbus ESS Control switch is enabled, controls the Victron ESS through DESS mode and the ESS grid-setpoint override using PI regulation. The current V3.1 flow has no manual grid-setpoint control path. When central control is Off or Tibber Remote Dispatch is inactive, it sends DESS payload 1 and clears the grid-setpoint override with null. In active Tibber mode, the Remote Dispatch grid-charge setting can limit positive battery charging to available PV surplus. The dashboard exposes both the Remote Dispatch registers and the internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are handled locally by the proxy; the Modbus server itself never forwards writes to Victron. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
+This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. In addition to the Modbus proxy, the Node-RED flow includes an active ESS control layer. It interprets Tibber Remote Dispatch commands and, when the central Modbus ESS Control switch is enabled, controls the Victron ESS through DESS mode and the ESS grid-setpoint override using PI regulation. The V3.2 flow has no manual grid-setpoint control path. When central control is Off or Tibber Remote Dispatch is inactive, it sends DESS payload 1 and clears the grid-setpoint override with null. In active Tibber mode, the Remote Dispatch grid-charge setting can limit positive battery charging to available PV surplus. The dashboard exposes both the Remote Dispatch registers and the internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are handled locally by the proxy; the Modbus server itself never forwards writes to Victron. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
 
 ## Features
 
@@ -16,7 +16,8 @@ This project converts live Victron system measurements into Solis-compatible Mod
 - Automatically detects single-phase or three-phase operation from the Victron VE.Bus service.
 - Dashboard with live PV, grid, battery and household measurements.
 - Separate dashboard panels for Tibber Remote Dispatch and the internal Tibber ESS controller status.
-- Displays Tibber request, measured battery power, PV surplus, home load, calculated/offered grid setpoint, heartbeat, Peak Shaving limits, RatedPower and phase count.
+- Displays Tibber request, measured battery power, PV surplus, home load, calculated/offered grid setpoint, heartbeat, effective import/export limits, RatedPower and phase count.
+- Uses the MultiPlus VE.Bus GridLimit as an independent fallback for import and/or export whenever the corresponding Peak Shaving current limit is `-1`.
 - Refreshes the dashboard every 10 seconds; the register map is rebuilt every 5 seconds and the ESS controller runs every second.
 - Displays battery SOC, SOH, voltage and capacity when the corresponding Victron data is available.
 - Displays battery SOC limits.
@@ -119,7 +120,8 @@ The exported flow currently uses the following input services and paths. Device 
 | Number of AC phases | `com.victronenergy.vebus/276` | `/Ac/NumberOfPhases` |
 | Nominal inverter power (RatedPower source) | `com.victronenergy.vebus/276` | `/Ac/Out/NominalInverterPower` |
 | AC input current limit | `com.victronenergy.settings` | `/Settings/CGwacs/AcInputLimit` |
-| AC export current limit | `com.victronenergy.settings` | `/Settings/CGwacs/AcExportLimit` |
+| AC export current limit (Peak Shaving) | `com.victronenergy.settings` | `/Settings/CGwacs/AcExportLimit` |
+| MultiPlus GridLimit (AC input current limit) | `com.victronenergy.vebus/276` | `/Ac/In/1/CurrentLimit` |
 
 The service instance numbers shown above are examples from the exported flow, not universal identifiers. The proxy combines the available fresh PV sources and the available fresh L1/L2/L3 consumption measurements. A missing optional PV source does not automatically invalidate the other PV sources.
 
@@ -831,9 +833,9 @@ The simulated firmware identification values are an emulation profile and are no
 
 The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
-## V3.1 implementation details — 19 December 2026
+## V3.2 implementation details — 20 December 2026
 
-This section describes the implementation in the V3.1 branch JSON.
+This section describes the implementation in the V3.2 branch JSON. Compared with V3.1, this version adds the MultiPlus VE.Bus GridLimit as a fallback for the Peak Shaving import and export limits, independently per direction, and uses KP = 0.50.
 
 ### Control enable and operating modes
 
@@ -853,7 +855,7 @@ The Function node is invoked once per second in the supplied flow. Its settings 
 
 | Parameter | Value |
 |---|---:|
-| KP | 0.30 |
+| KP | 0.50 |
 | KI | 0.015 |
 | Deadband | 25 W |
 | Assumed battery/inverter efficiency | 90% |
@@ -887,9 +889,16 @@ The battery target is separately limited to ±RatedPower. These software limits 
 
 ### Victron Peak Shaving limits
 
-The controller reads solis_ac_input_limit from /Settings/CGwacs/AcInputLimit and solis_ac_export_limit from /Settings/CGwacs/AcExportLimit. Both values are amperes per phase.
+The controller reads the Peak Shaving values into solis_ac_input_limit from /Settings/CGwacs/AcInputLimit and solis_ac_export_limit from /Settings/CGwacs/AcExportLimit. It also reads the MultiPlus GridLimit into solis_multi_grid_limit from the VE.Bus service com.victronenergy.vebus/276, path /Ac/In/1/CurrentLimit. All three values are in amperes per phase.
 
-Phase type 2030 means single-phase; 2050 means three-phase. Missing or invalid phase information defaults to three-phase. The controller estimates total power limits using current × 230 V × phase count. A missing, zero or invalid current limit falls back to MAX_SETPOINT. The final setpoint is clamped to the import/export limits after the normal ramp limiter.
+The limits are selected independently for import and export:
+
+- If AcInputLimit is positive, it remains the import limit. If it is `-1`, MultiGridLimit is used for import when MultiGridLimit is positive.
+- If AcExportLimit is positive, it remains the export limit. If it is `-1`, MultiGridLimit is used for export when MultiGridLimit is positive.
+- MultiGridLimit does not override a positive Peak Shaving value in the other direction.
+- If the applicable Peak Shaving value and MultiGridLimit are both `-1`, that direction falls back to MAX_SETPOINT, as before.
+
+Phase type 2030 means single-phase; 2050 means three-phase. Missing or invalid phase information defaults to three-phase. The controller estimates total power limits using current × 230 V × phase count. The final setpoint is clamped to the effective import/export limits after the normal ramp limiter.
 
 This is a software limit on the requested ESS setpoint, not a guarantee of actual grid power. The estimate assumes nominal 230 V and balanced phases.
 
