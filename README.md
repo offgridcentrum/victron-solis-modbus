@@ -57,8 +57,8 @@ External Modbus TCP client
 
 - Victron GX device running Venus OS with Node-RED installed and enabled.
 - Access to the Node-RED editor.
-- Victron Node-RED integration package `@victronenergy/node-red-contrib-victron` (flow export: `1.7.31`).
-- FlowFuse Dashboard 2.0 package `@flowfuse/node-red-dashboard` (flow export: `1.32.0`).
+- Victron Node-RED integration package `@victronenergy/node-red-contrib-victron` (flow export: `1.7.29`).
+- FlowFuse Dashboard 2.0 package `@flowfuse/node-red-dashboard` (flow export: `1.39.0`).
 - Network access for the Modbus TCP client.
 - SSH access to the GX device if port 502 forwarding is required.
 
@@ -105,7 +105,7 @@ The exported flow currently uses the following input services and paths. Device 
 | Measurement | Service | D-Bus path |
 |---|---|---|
 | Grid power | `com.victronenergy.grid/0` | `/Ac/Power` |
-| AC PV 1 / 2 power | `com.victronenergy.pvinverter/20` and `/21` | `/Ac/Power` |
+| AC PV 1 / 2 power | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Power` |
 | DC PV 1 / 2 power | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/Power` |
 | AC PV lifetime energy | `com.victronenergy.pvinverter/20` and `/21` | `/Ac/Energy/Forward` |
 | DC PV lifetime energy | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/System` |
@@ -575,7 +575,7 @@ The supplied flow contains two Victron GUI virtual controls in the Modbus group:
 | Modbus ESS Control | Virtual switch, On / Off | Master enable for the active Victron ESS control function. Defaults to Off when no saved On state is restored. |
 | Modbus Power ask | Virtual indicator | Displays the signed Tibber power request when local control and external Remote Dispatch are both active; otherwise it displays zero with a status/unit message describing the control states. |
 
-There is no manual grid-setpoint slider in the current V3.1 JSON. The former manual grid-setpoint path and its persistence are not part of this flow. The controller uses the Tibber target in Remote Dispatch registers 44106 and 44107 when all enable conditions are met.
+There is no manual grid-setpoint slider in the V3.2 JSON. The former manual grid-setpoint path and its persistence are not part of this flow. The controller uses the Tibber target in Remote Dispatch registers 44106 and 44107 when all enable conditions are met.
 
 ### ESS Control
 
@@ -642,7 +642,7 @@ The Remote Dispatch failsafe timer is maintained by the Modbus server. When it e
 
 The controller compares the requested battery power with measured Victron battery power. Positive battery power means charging; negative battery power means discharging. The error is the requested battery power minus measured battery power. A 25 W deadband suppresses small errors. The proportional and integral terms correct the AC grid-power setpoint; the integral state is reset when the target or control source changes, and anti-windup limits integral accumulation when the correction saturates.
 
-The PI function is triggered every second. It requires fresh PV and home-load measurements (maximum age 30 seconds) before issuing a new grid setpoint. Battery feedback is also checked for freshness; if it is unavailable or stale, the function skips the PI correction for that invocation and uses the limited target as the corrected battery-power request.
+The PI function is triggered every second. It requires fresh PV and home-load measurements (maximum age 30 seconds) before calculating a new grid setpoint. Battery feedback is also checked for freshness; if it is unavailable or stale, the controller holds the previous grid setpoint and skips the PI calculation.
 
 ### Remote Dispatch register 44108 and DisableCharge
 
@@ -716,12 +716,12 @@ The proxy implements the following selected Solis-compatible holding registers. 
 | 33001 | DSP firmware major version | Emulated |
 | 33002 | HMI firmware major version | Emulated |
 | 33003 | Protocol version | Emulated |
-| 33004–33019 | Synthetic serial number | ASCII bytes; `S2WLSTFAKE001`, not a physical inverter serial |
+| 33004–33019 | Emulated serial number | ASCII bytes; normally derived from the Cerbo GX `eth0` MAC address (`S2WLST` + MAC without separators). Uses `S2WLSTFAKE001` if no MAC-derived serial is available |
 | 33021 | DSP firmware subversion | Emulated |
 | 33029–33030 | Lifetime PV energy | Unsigned 32-bit value, high word first |
 | 33035 | Daily PV energy | Not available; returns 0 |
 | 33057–33058 | Total PV input power | Unsigned 32-bit watts, high word first |
-| 33067 | Rated apparent power | Configurable virtual rated power from the VRM control; value in 10 VA units (W ÷ 10), e.g. 12,000 W = 1,200 |
+| 33067 | Rated apparent power | Read from VE.Bus `/Ac/Out/NominalInverterPower`; value in 10 VA units (W ÷ 10), e.g. 12,000 W = 1,200 |
 | 33069 | HMI firmware subversion | Emulated |
 | 33121 | Battery operating status | Flow-provided status |
 | 33135 | Battery charge/discharge direction | `0` = charging; `1` = discharging |
@@ -833,14 +833,6 @@ The simulated firmware identification values are an emulation profile and are no
 
 The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
-## License
-
-This project is released under the MIT License.
-
-## Acknowledgements
-
-Developed to make live Victron GX measurements available to Solis-compatible Modbus TCP clients.
-
 ## V3.2 implementation details — 20 December 2026
 
 This section describes the implementation in the V3.2 branch JSON. Compared with V3.1, this version adds the MultiPlus VE.Bus GridLimit as a fallback for the Peak Shaving import and export limits, independently per direction, and uses KP = 0.50.
@@ -925,7 +917,7 @@ The Tibber Battery Control function has three outputs:
 2. Victron ESS grid-setpoint override.
 3. GenericInput indicator object.
 
-The indicator writes the Tibber power request to GenericInput 0 and updates its unit/status text. The function stores monitoring data in solis_control_view. Dashboarddata publishes it to the dashboard; this status data is not fed back into the PI calculation.
+The indicator writes the Tibber power request to `/GenericInput/0/Value` and updates `/GenericInput/0/Settings/Unit`. The function stores monitoring data in solis_control_view. Dashboarddata publishes it to the dashboard; this status data is not fed back into the PI calculation.
 
 ### Commissioning checks
 
@@ -939,4 +931,12 @@ Previous versions may have changed the ESS Grid Setpoint configuration directly.
 
 Make sure the configured ESS Grid Setpoint has not retained an unintended value from a previous version.
 
-The V3.1 control functions must be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
+The V3.2 control functions must be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
+
+## License
+
+This project is released under the MIT License.
+
+## Acknowledgements
+
+Developed to make live Victron GX measurements available to Solis-compatible Modbus TCP clients.
