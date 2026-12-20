@@ -107,7 +107,7 @@ The exported flow currently uses the following input services and paths. Device 
 | Grid power | `com.victronenergy.grid/0` | `/Ac/Power` |
 | AC PV 1 / 2 power | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Power` |
 | DC PV 1 / 2 power | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/Power` |
-| AC PV lifetime energy | `com.victronenergy.pvinverter/20` and `/21` | `/Ac/Energy/Forward` |
+| AC PV lifetime energy | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Energy/Forward` |
 | DC PV lifetime energy | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/System` |
 | Battery SOC | `com.victronenergy.system` | `/Dc/Battery/Soc` |
 | Battery DC power | `com.victronenergy.battery/512` | `/Dc/0/Power` |
