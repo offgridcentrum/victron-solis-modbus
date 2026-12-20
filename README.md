@@ -2,7 +2,7 @@
 
 A Node-RED based virtual Solis S6-EH1P / S6-EH3P Modbus TCP interface using live data from a Victron GX device running Venus OS.
 
-This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. In addition to the Modbus proxy, the Node-RED flow includes an active ESS control layer. It interprets Tibber Remote Dispatch commands and, when the central Modbus ESS Control switch is enabled, controls the Victron ESS through DESS mode and the ESS grid-setpoint override using PI regulation. The V3.2 flow has no manual grid-setpoint control path. When central control is Off or Tibber Remote Dispatch is inactive, it sends DESS payload 1 and clears the grid-setpoint override with null. In active Tibber mode, the Remote Dispatch grid-charge setting can limit positive battery charging to available PV surplus. The dashboard exposes both the Remote Dispatch registers and the internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are handled locally by the proxy; the Modbus server itself never forwards writes to Victron. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
+This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. In addition to the Modbus proxy, the Node-RED flow includes an active ESS control layer. It interprets Tibber Remote Dispatch commands and, when the central Modbus ESS Control switch is enabled, controls the Victron ESS through DESS mode and the ESS grid-setpoint override using PI regulation. The V3.3 flow has no manual grid-setpoint control path. When central control is Off or in Manual mode, it leaves the current DESS mode untouched and clears the grid-setpoint override when required. When central control is enabled, it monitors the actual DESS state and restores the required state: DESS payload 0 while Tibber Remote Dispatch is active, or payload 1 when it is not active. In active Tibber mode, the Remote Dispatch grid-charge setting can limit positive battery charging to available PV surplus. The dashboard exposes both the Remote Dispatch registers and the internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are handled locally by the proxy; the Modbus server itself never forwards writes to Victron. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
 
 ## Features
 
@@ -833,15 +833,29 @@ The simulated firmware identification values are an emulation profile and are no
 
 The virtual Modbus interface is intended for monitoring and data integration. The separate Node-RED ESS/PV control functions can actively change Victron settings, but they must not be used as a replacement for inverter protection, battery management or other safety-critical control functions.
 
-## V3.2 implementation details — 20 December 2026
+## V3.3 implementation details — 20 December 2026
 
-This section describes the implementation in the V3.2 branch JSON. Compared with V3.1, this version adds the MultiPlus VE.Bus GridLimit as a fallback for the Peak Shaving import and export limits, independently per direction, and uses KP = 0.50.
+This section describes the implementation in the V3.3 branch JSON. Compared with V3.2, this version adds DESS state feedback and automatic correction. The controller now checks the actual DESS state instead of relying only on the commands it has sent. The MultiPlus VE.Bus GridLimit fallback, PI settings and the rest of the V3.2 ESS control logic are retained.
 
 ### Control enable and operating modes
 
-The central control switch is stored as solis_victron_control_enabled and persisted in solis_state.json. Tibber control is active only when central control is enabled, register 44100 = 1, register 44105 = 2, and the Remote Dispatch failsafe has not expired.
+The central control switch is stored as `solis_victron_control_enabled` and persisted in `solis_state.json`. Tibber control is active only when central control is enabled, register 44100 = 1, register 44105 = 2, and the Remote Dispatch failsafe has not expired.
 
-When central control is Off or Tibber is inactive, the controller resets its PI state, clears the temporary ESS grid-setpoint override with a null payload when required, sends DESS payload 1, and updates output 3. There is no manual grid-setpoint input or slider in this flow.
+When central control is Off or in Manual mode, the controller does not send a DESS command. The existing DESS mode is left unchanged. The controller resets its PI state and clears the temporary ESS grid-setpoint override with a null payload when required.
+
+When central control is enabled, the controller determines the desired DESS state from the Tibber state:
+- Tibber Remote Dispatch active: desired DESS payload is `0`.
+- Tibber Remote Dispatch inactive: desired DESS payload is `1`.
+
+The controller compares this desired state with the actual state received through the `DESSState` input. It sends a correction only when the states differ. If the state remains different, it retries the command every 5 seconds. When the reported state matches the desired state, the retry timer is reset. If no valid DESS state (0 or 1) has been received, no DESS command is sent.
+
+This feedback loop also corrects DESS changes made by other Node-RED flows while central control is enabled. It does not override DESS while central control is Off or in Manual mode.
+
+### DESS state input and cache
+
+The Victron DESS state readback is connected to the Cache function with topic `DESSState`. The cache accepts numeric values `0` and `1`, stores the current value in `solis_dess_state`, and also records the timestamped raw value in `solis_raw`. Invalid values are rejected and reported with a Node-RED warning.
+
+The ESS controller uses `solis_dess_state` as feedback. The command output remains connected to the Victron settings write node for `/Settings/DynamicEss/Mode`; the readback and command are separate paths.
 
 ### Remote Dispatch and DisableCharge
 
@@ -889,7 +903,7 @@ The battery target is separately limited to ±RatedPower. These software limits 
 
 ### Victron Peak Shaving limits
 
-The controller reads the Peak Shaving values into solis_ac_input_limit from /Settings/CGwacs/AcInputLimit and solis_ac_export_limit from /Settings/CGwacs/AcExportLimit. It also reads the MultiPlus GridLimit into solis_multi_grid_limit from the VE.Bus service com.victronenergy.vebus/276, path /Ac/In/1/CurrentLimit. All three values are in amperes per phase.
+The controller reads the Peak Shaving values into `solis_ac_input_limit` from `/Settings/CGwacs/AcInputLimit` and `solis_ac_export_limit` from `/Settings/CGwacs/AcExportLimit`. It also reads the MultiPlus GridLimit into `solis_multi_grid_limit` from the VE.Bus service `com.victronenergy.vebus/276`, path `/Ac/In/1/CurrentLimit`. All three values are in amperes per phase.
 
 The limits are selected independently for import and export:
 
@@ -917,11 +931,13 @@ The Tibber Battery Control function has three outputs:
 2. Victron ESS grid-setpoint override.
 3. GenericInput indicator object.
 
-The indicator writes the Tibber power request to `/GenericInput/0/Value` and updates `/GenericInput/0/Settings/Unit`. The function stores monitoring data in solis_control_view. Dashboarddata publishes it to the dashboard; this status data is not fed back into the PI calculation.
+The indicator writes the Tibber power request to `/GenericInput/0/Value` and updates `/GenericInput/0/Settings/Unit`. The function stores monitoring data in `solis_control_view`. Dashboarddata publishes it to the dashboard; this status data is not fed back into the PI calculation.
 
 ### Commissioning checks
 
-Before enabling control, verify RatedPower, phase detection, the cached AC input/export limits, the calculated Peak Shaving limits, and the wiring of all three function outputs. Test OFF/clear behavior, DisableCharge limiting, missing-data behavior and heartbeat behavior while monitoring both the offered setpoint and actual grid power.
+Before enabling control, verify RatedPower, phase detection, the cached AC input/export limits, the calculated Peak Shaving limits, and the wiring of all three function outputs. Also verify that the `DESSState` readback reaches the Cache function and that the DESS command output is connected to the intended Victron settings path.
+
+Test Off/Manual behavior (DESS must remain untouched), DESS correction while central control is enabled, DisableCharge limiting, missing-data behavior and heartbeat behavior while monitoring both the offered setpoint and actual grid power.
 
 ### Check the ESS Grid Setpoint after upgrading
 
@@ -931,7 +947,7 @@ Previous versions may have changed the ESS Grid Setpoint configuration directly.
 
 Make sure the configured ESS Grid Setpoint has not retained an unintended value from a previous version.
 
-The V3.2 control functions must be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
+The V3.3 control functions must be validated on the target installation. They do not replace Victron, inverter, BMS or electrical protection.
 
 ## License
 
