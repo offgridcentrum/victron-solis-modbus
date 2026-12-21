@@ -24,8 +24,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - For a positive request, the grid setpoint is not allowed below this boundary.
   - For a negative request, the grid setpoint is not allowed above this boundary.
   - A zero request does not apply this additional boundary.
-- **Zero setpoint neutralisation**
-  - After the grid-setpoint calculation and applicable limits, any final setpoint between `-200 W` and `+200 W` (inclusive) is sent as `0 W`, preventing small residual values from causing unnecessary grid import or export.
+- **Proportional zero-setpoint neutralisation**
+  - Replaced the fixed `±200 W` neutralisation band with a deadband that scales proportionally to RatedPower.
+  - The reference remains `13,500 W RatedPower = ±200 W`; installations with a different nominal inverter power receive a proportionally scaled deadband.
+  - If RatedPower is unavailable, the controller falls back to the original `±200 W` band.
+- **Ramp handling through the zero zone**
+  - Separated the internal ramp value (`rampOut`) from the grid setpoint actually offered to Victron (`out`).
+  - The internal ramp continues to progress even when the offered setpoint is neutralised to `0 W`, preventing the ramp from becoming stuck inside the zero zone.
+  - Exposed the internal ramp setpoint in the controller dashboard status for monitoring.
 
 ## [V3.3] - 2026-12-20
 
