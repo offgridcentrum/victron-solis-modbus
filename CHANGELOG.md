@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ## [Unreleased]
 
+## [V3.4] - 2026-12-21
+
+### Added
+
+- **Manual release of persistent Victron ESS overrides**
+  - Added a one-shot Inject node that sends a JSON `null` to the Hub4 override paths for the grid setpoint, maximum charge power and maximum discharge power.
+  - This provides a way to explicitly release overrides that may remain active after their former control nodes or logic have been removed.
+
+### Changed
+
+- **Victron grid-setpoint output**
+  - Set the `Grid-setpoint override` output node to `onlyChanges = false`, so repeated identical setpoint values are not suppressed by the output node.
+- **ASK-based grid-setpoint boundary**
+  - Added a directional boundary based on the Tibber request and net household demand:
+    `ASK grid boundary = Tibber request + home load − PV power`.
+  - For a positive request, the grid setpoint is not allowed below this boundary.
+  - For a negative request, the grid setpoint is not allowed above this boundary.
+  - A zero request does not apply this additional boundary.
+
 ## [V3.3] - 2026-12-20
 
 ### Added
@@ -63,5 +82,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - If no valid DESS readback is available in the target-`0` state, the controller waits rather than issuing a command.
   - DESS state is read from `com.victronenergy.system`, path `/DynamicEss/Active`. The command is written separately to `com.victronenergy.settings`, path `/Settings/DynamicEss/Mode`.
 
-[Unreleased]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.3...HEAD
+[Unreleased]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.4...HEAD
+[V3.4]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.3...V3.4
 [V3.3]: https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.3
