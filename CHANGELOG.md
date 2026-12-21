@@ -82,7 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - Added RatedPower-scaled software limits, ramp limiting and Victron Peak Shaving-based import/export clamping.
   - Prevents a new setpoint calculation when required PV or home-load measurements are missing or stale; holds the previous setpoint when BMS feedback is unavailable.
 
-## [V3.0] - 2026-12-19
+## [V3.0] - 2026-12-18
 
 ### Added
 
