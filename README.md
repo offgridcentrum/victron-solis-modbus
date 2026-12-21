@@ -644,6 +644,8 @@ The controller compares the requested battery power with measured Victron batter
 
 The PI function is triggered every second. It requires fresh PV and home-load measurements (maximum age 30 seconds) before calculating a new grid setpoint. Battery feedback is also checked for freshness; if it is unavailable or stale, the controller holds the previous grid setpoint and skips the PI calculation.
 
+After the PI calculation and the applicable grid-setpoint boundaries and limits have been applied, the controller neutralises small residual setpoints: any final value from `-200 W` through `+200 W` (inclusive) is sent as `0 W`. This avoids unnecessary small import or export setpoints around zero.
+
 ### Remote Dispatch register 44108 and DisableCharge
 
 Register 44108 contains four two-bit fields:
