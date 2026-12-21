@@ -94,6 +94,8 @@ Finally, V3.4 added a directional grid-setpoint boundary derived from the signed
 
 For a positive request, the calculated grid setpoint is not allowed below that boundary. For a negative request, it is not allowed above it. A zero request does not apply this additional boundary. This gives the controller a request-dependent operating range while retaining the existing PI regulation and other protective limits.
 
+The final grid setpoint is also neutralised around zero. If the resulting value is between `-200 W` and `+200 W`, inclusive, the controller sends `0 W` instead. This small dead zone prevents minor residual setpoints from causing unnecessary grid import or export when the requested operating point is effectively zero.
+
 V3.4 is not a completely new controller. It is the result of the successive steps that came before it: a virtual Solis interface, a Tibber Remote Dispatch emulator, a Victron control layer, installation-aware PI regulation, grid-limit handling and feedback-based DESS management. The latest changes strengthen the way that control is delivered and bounded.
 
 ## The evolution in perspective
