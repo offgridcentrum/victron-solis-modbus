@@ -1,151 +1,121 @@
 # Development History: Victron → Solis Modbus Proxy
 
-*From basic Modbus emulation to integrated Tibber and Victron energy control.*
+*The story of how a simple Modbus interface evolved into an integrated Tibber-controlled Victron energy-management system.*
 
-## Timeline
+## From a data bridge to an energy controller
 
-### V1.0 — The foundation: Victron as a virtual Solis inverter
+This project started with a relatively straightforward goal: make the live measurements from a Victron GX system available to equipment that expects to communicate with a Solis hybrid inverter. What began as a virtual inverter interface gradually grew into something much more ambitious. The flow first learned to accept remote control requests, then translated those requests into Victron ESS commands, and eventually gained the feedback, limits and safeguards needed to operate as an integrated control system.
 
-The first version was primarily designed to make Victron GX measurements available to equipment that expects a Solis inverter.
+The different releases reflect that evolution. Each major step addressed a practical limitation of the previous version and provided the foundation for the next one.
 
-- Virtual Solis S6-EH1P and S6-EH3P emulation.
-- Modbus TCP server on port 1502.
-- Support for FC3 and FC4.
-- Translation of Victron measurements into Solis registers.
-- Conversion of power directions between Victron and Solis conventions.
-- Dashboard showing PV, grid power, battery power and household consumption.
-- SOC, SOH, battery voltage and capacity.
-- Logging of Modbus requests and rejected write operations.
-- Monitoring of stale measurement data.
+## V1.0 — Giving Victron a Solis interface
 
-**Important:** V1.0 was read-only. Modbus write requests were rejected. There was no active ESS control yet.
+The first version was all about compatibility and visibility. A Node-RED flow collected measurements from the Victron GX system and presented them through a virtual Solis S6-EH1P / S6-EH3P Modbus TCP interface. To the connected equipment, the GX system could now look like a Solis inverter.
 
-### V2.0 — The first active control
+The proxy translated the Victron measurements into the corresponding Solis register values. It exposed the main energy flows — PV production, grid power, battery power and household consumption — together with battery information such as state of charge and state of health. A dashboard made those values visible, while request logging and stale-data monitoring helped make the interface easier to diagnose.
 
-This version brought a fundamental change: alongside the virtual Solis interface, a separate Node-RED control layer was introduced.
+At this point the proxy was deliberately read-only. It could answer Modbus requests, but it did not yet emulate the Solis Remote Dispatch control area or act on commands from the other side. The first milestone was therefore a reliable data bridge: Victron measurements presented in a format that Solis-oriented software could understand.
 
-- Virtual storage for Modbus registers and coils.
-- Emulation of Tibber Remote Dispatch registers 44100–44199.
-- Protection of live measurement registers against virtual overwrites.
-- Centralised control of the Victron ESS.
-- Operating modes: OFF, Manual and Tibber.
-- First PI controller for battery power based on Tibber requests.
-- Control of the ESS mode and AC grid setpoint.
-- Control of the minimum discharge SOC.
-- Separate PV-surplus control through `DisableCharge`.
+## V2.0 — The proxy learns to listen
 
-Reading of the Remote Dispatch control registers was also expanded. The Update alarm subsequently disappeared on the connected Solis installation. The README correctly notes that the exact cause of this behaviour has not been proven.
+The next step changed the role of the project. Instead of only presenting measurements, the virtual inverter also needed to accept control requests. V2.0 introduced virtual storage for Modbus registers and coils and added emulation of the Solis Remote Dispatch register area, including the registers used by Tibber.
 
-### V2.2 — Settings and control through VRM
+That distinction was important. Writes from the connected system were stored in the proxy's virtual register space; they were not forwarded directly to Victron. This allowed the flow to interpret the requested operating mode and battery power separately from the live telemetry.
 
-The control layer was extended with configurable and persistent parameters.
+Alongside the Modbus proxy, a dedicated Node-RED control layer began translating those requests into Victron ESS actions. The first PI-based battery-power controller was introduced, together with the initial handling of ESS and DESS operation and the Remote Dispatch `DisableCharge` setting. The flow was no longer just pretending to be an inverter: it had become an intermediary between an external energy-management instruction and the actual Victron system.
 
-- VRM control for ESS Control.
-- Manual grid setpoint.
-- Configurable maximum charge and discharge power.
-- Manual phase selection.
-- Persistent storage of settings so they survive a restart.
-- More extensive PV-surplus limiting in Tibber mode.
-- Further development of the central OFF, Manual and Tibber operating modes.
+This was the first working version of the central idea behind the project: Tibber could communicate with a virtual Solis inverter, while Node-RED translated the resulting request into control of the Victron ESS.
 
-At this stage, the flow had evolved beyond translating Modbus registers: it had become a configurable control system.
+## V2.2 — Making control configurable
 
-### V2.3 — Refinement of control and monitoring
+Once the first control loop was in place, the next challenge was making it practical to operate and configure. V2.2 expanded the flow with central ESS Control and additional settings exposed through VRM. Manual setpoints, charge and discharge limits and phase selection became configurable rather than being fixed inside the control logic.
 
-- Further development of Tibber Battery Control.
-- Virtual Modbus Battery Power Ask indicator.
-- More extensive dashboard and status information.
-- Further development of the Remote Dispatch registers.
-- Improved monitoring of ESS operating modes.
-- Expanded documentation of the control logic.
+Settings were also made persistent so that the controller could recover its configuration after a Node-RED restart. The handling of PV-surplus charging was extended as well: the Remote Dispatch charge setting could influence how much of a positive battery-power request was actually allowed when charging from the grid was restricted.
 
-This development phase also laid the groundwork for automatic RatedPower scaling, Peak Shaving limits and periodic setpoint updates, which were developed further in V3.1.
+This release marked an important transition. The flow was becoming a configurable energy-control application, rather than a collection of Modbus functions and a single experimental controller.
 
-### V3.0 — Expanded Modbus and control architecture (18 December 2026)
+## V2.3 — Making the control visible
 
-- Further expansion of the virtual Solis register interface.
-- Modbus diagnostics and logging.
-- Centralised ESS control using Tibber Remote Dispatch.
-- Improved monitoring of Tibber status and control registers.
-- Publication of Remote Dispatch status through Node-RED context.
-- Expanded Tibber indicator showing requested power and status.
-- Better integration between the Modbus interface and Victron control layer.
+As the control layer grew, it became increasingly important to understand what it was doing. V2.3 continued the development of Tibber Battery Control and expanded the status information available through the dashboard.
 
-V3.0 provided the foundation for the further automation introduced in V3.1.
+One visible addition was the virtual Modbus Battery Power Ask indicator. It exposed the signed battery-power request in the Victron environment, making it easier to see what Tibber was asking the system to do. The flow also developed the Hub4 grid-setpoint override path, `/Overrides/Setpoint`. This provided a way to control the temporary ESS setpoint without continually changing the permanent ESS Grid Setpoint setting.
 
-### V3.1 — Automatic control and protective limits (19 December 2026)
+The Modbus interface, Tibber status information and Victron control were becoming more closely connected. The groundwork was now in place for a more autonomous controller — one that could determine its own operating limits from the connected Victron installation.
 
-- Automatic detection of single-phase or three-phase operation.
-- Automatic retrieval of RatedPower from Victron.
-- Automatic scaling of the PI controller and software limits.
-- Grid setpoint control through the temporary Victron ESS override `/Overrides/Setpoint`.
-- Automatic limiting based on Victron Peak Shaving.
-- PI control with DC/AC power conversion and an assumed efficiency of 90%.
-- Deadband, anti-windup and integrator reset when the Tibber request changes.
-- Grid setpoint offered every 2 seconds.
-- Heartbeat mechanism when the setpoint remains unchanged.
-- Improved handling of missing or stale measurements.
+## V3.0 — Rebuilding the foundation
 
-An important change was that the flow no longer needed to modify the permanent ESS Grid Setpoint setting. Control uses a temporary override instead.
+By the time the project reached V3.0, the original flow had grown considerably. The proxy, register mapping, control logic and dashboard all depended on information moving between different parts of Node-RED. The next step was therefore not simply to add another feature, but to give the growing system a clearer structure.
 
-### V3.2 — Smarter grid limiting (20 December 2026)
+V3.0 reorganised the flow around separate functions for collecting and caching data, building the Solis register map, serving Modbus requests and preparing dashboard information. Rather than rebuilding everything independently for every request, the register map could be refreshed from the cached Victron measurements. Modbus diagnostics and logging were expanded, and Tibber Remote Dispatch status was made available to the other parts of the flow through Node-RED context.
 
-- MultiPlus VE.Bus GridLimit added as a fallback value for Peak Shaving.
-- Import and export limits are determined independently.
-- A positive Peak Shaving limit remains authoritative.
-- MultiGridLimit is used only when the corresponding Peak Shaving limit is `-1`.
-- If both values are `-1`, the software-defined limit remains in effect.
-- PI proportional gain KP increased to 0.50.
-- Existing automatic phase detection and RatedPower scaling retained.
+The result was a more structured foundation. The virtual inverter and the ESS controller could share information without becoming one large, tightly coupled function. That separation made it easier to extend the control system in the releases that followed.
 
-This allows the controller to take the MultiPlus current limits into account when Peak Shaving is not active.
+## V3.1 — From fixed settings to installation-aware control
 
-### V3.3 — DESS control based on actual status (20 December 2026)
+The next major development was making the controller adapt to the Victron installation it was connected to. Earlier versions relied more heavily on manually configured assumptions. V3.1 introduced automatic detection of the number of phases and the inverter's nominal AC power, which became the basis for the RatedPower value used throughout the controller.
 
-- DESS status is read directly from Victron.
-- Each of the four combinations of ESS Control and Tibber has its own desired DESS state.
-- DESS target value `1` is sent once when entering that target state.
-- Target value `1` is not continuously checked or retransmitted.
-- DESS target value `0` is checked against the actual status feedback.
-- If the reported state does not match, a command is sent immediately and retried every 5 seconds.
-- If feedback is missing or invalid, the controller waits.
+That information allowed power limits and controller scaling to follow the size of the installation. The controller also began using Victron Peak Shaving limits to constrain the grid setpoint. Import and export limits could be translated from the configured current limits into power limits using the detected phase count.
 
-This makes DESS control more targeted: actual DESS status feedback is used only in the active combination where ESS Control and Tibber are both ON.
+The control loop itself was substantially developed. Tibber's battery-power request is expressed on the DC side, while the Victron grid setpoint acts on the AC side. The controller therefore compares equivalent power values by applying the configured conversion efficiency. PI correction, a deadband, anti-windup and integrator handling help the measured battery power follow the requested target without uncontrolled correction.
 
-## Development at a glance
+Another important architectural change was the move to the temporary Hub4 override at `/Overrides/Setpoint`. The controller no longer needed to change the permanent ESS Grid Setpoint setting to influence the system. The setpoint was refreshed periodically, and a heartbeat mechanism was added to keep the override alive even when its value did not change. Missing or stale measurements were also handled more carefully: the controller avoids calculating a new setpoint when essential PV or household measurements are unavailable, and it can hold the previous setpoint when BMS feedback is missing.
 
-| Feature | V1.0 | V2.x | V3.0 | V3.1 | V3.2 | V3.3 |
-|---|---|---|---|---|---|---|
-| Solis Modbus emulation | Read-only basis | Extended | Extended | Retained | Retained | Retained |
-| Tibber Remote Dispatch | — | Added | Improved | Integrated | Retained | Retained |
-| Victron ESS control | — | Added | Improved | Automated | Retained | Retained |
-| PI controller | — | Initial | Retained | Automatically scaled | KP adjusted | Retained |
-| VRM control | — | Added | Retained | Retained | Retained | Retained |
-| Phase detection | — | Manual | Manual | Automatic | Automatic | Automatic |
-| RatedPower | — | Manual/configurable | — | Automatic | Automatic | Automatic |
-| Peak Shaving | — | Basic | — | Automatic limits | Extended with fallback | Retained |
-| MultiGridLimit fallback | — | — | — | — | Added | Retained |
-| DESS status feedback | — | Basic control | — | — | — | Status-based control |
+V3.1 was therefore a major step towards autonomous operation. The controller no longer depended only on fixed values; it could scale itself to the installation and respect limits reported by the Victron system.
 
-## The development in perspective
+## V3.2 — Using the MultiPlus limits as a fallback
 
-The project has effectively gone through three development phases:
+The next refinement concerned the relationship between Peak Shaving and the MultiPlus current limits. A Peak Shaving value of `-1` means that no explicit limit is configured in that direction. V3.2 added the VE.Bus `/Ac/In/1/CurrentLimit` value as a fallback in that situation.
 
-1. **V1.0 — Monitoring:** Making Victron data available through a Solis-compatible Modbus interface.
-2. **V2.x — Control:** Translating Tibber Remote Dispatch requests into actual Victron ESS commands.
-3. **V3.x — Automation:** Allowing the controller to scale, limit, monitor and correct its behaviour automatically.
+Import and export are considered independently. A configured Peak Shaving limit remains authoritative; the MultiPlus GridLimit is used only when the corresponding Peak Shaving value is `-1`. If neither provides a usable limit, the controller's software-defined limit remains the final fallback.
 
-The most important development is that the virtual Solis inverter no longer simply presents measurement data. It now acts as the link between Tibber's energy decisions and the actual Victron ESS control system.
+The proportional gain of the PI controller was also adjusted. These changes were not a redesign of the architecture, but a practical improvement to how the controller responds to the actual limits and characteristics of a MultiPlus installation.
 
-## Source documentation — README files by branch
+## V3.3 — Making DESS control respond to feedback
 
-- [V1.0 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V1.0/README.md)
-- [V2.0 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V2.0/README.md)
-- [V2.2 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V2.2/README.md)
-- [V2.3 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V2.3/README.md)
-- [V3.0 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V3.0/README.md)
-- [V3.1 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V3.1/README.md)
-- [V3.2 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V3.2/README.md)
-- [V3.3 README](https://github.com/pieterjanvz/victron-solis-modbus/blob/V3.3/README.md)
+As the controller became more autonomous, simply sending a DESS command was no longer enough. The flow needed to distinguish between the state it wanted and the state Victron actually reported.
 
-*Note: The version list follows the available development branches. There is no V2.1 branch in the documented sequence.*
+V3.3 introduced feedback from the Victron DESS active-state path, `/DynamicEss/Active`. The desired DESS state is determined by the combination of the local ESS Control switch and Tibber Remote Dispatch. When both are active, the controller requests DESS state `0` and checks the actual readback. If Victron still reports state `1`, the controller retries the command every five seconds. If the readback is missing or invalid, it waits rather than assuming that the requested state has been reached.
+
+When either ESS Control or Tibber is inactive, the desired state is `1`. In that case the command is sent once when entering that target state; the controller does not continuously poll and resend it.
+
+This made the DESS logic more deliberate. Instead of treating a command as proof that the system had changed state, the flow used actual feedback where it mattered for active operation.
+
+## V3.4 — Protecting the override and refining the grid boundary
+
+By V3.4, the main control architecture was in place. The focus shifted to reliability at the Victron interface and to making the grid-setpoint behaviour more consistent with the Tibber request.
+
+One practical issue was that a Victron override can remain active after the Node-RED node or logic that originally wrote it has been removed. Deleting a flow node does not itself guarantee that the value previously written to Victron is cleared. V3.4 therefore added a dedicated reset Inject node. It sends JSON `null` to the Hub4 override paths for the grid setpoint, maximum charge power and maximum discharge power, providing an explicit way to release persistent overrides when needed.
+
+The grid-setpoint output node was also changed to `onlyChanges = false`. This allows repeated identical setpoint messages to reach the Victron output node instead of being suppressed merely because the numerical value has not changed.
+
+Finally, V3.4 added a directional grid-setpoint boundary derived from the signed Tibber request and the net household demand:
+
+`ASK grid boundary = Tibber request + home load − PV power`
+
+For a positive request, the calculated grid setpoint is not allowed below that boundary. For a negative request, it is not allowed above it. A zero request does not apply this additional boundary. This gives the controller a request-dependent operating range while retaining the existing PI regulation and other protective limits.
+
+V3.4 is not a completely new controller. It is the result of the successive steps that came before it: a virtual Solis interface, a Tibber Remote Dispatch emulator, a Victron control layer, installation-aware PI regulation, grid-limit handling and feedback-based DESS management. The latest changes strengthen the way that control is delivered and bounded.
+
+## The evolution in perspective
+
+Looking back, the development follows a clear progression.
+
+The first phase was about **compatibility**: making Victron look like a Solis inverter to an external Modbus client. The second phase introduced **control**: accepting Tibber Remote Dispatch requests and translating them into Victron ESS commands. The third phase concentrated on **automation and reliability**: adapting to the connected installation, respecting its limits, checking actual system feedback and handling persistent overrides safely.
+
+The most significant change is not any single register or controller parameter. It is the transformation of the flow's role. What started as a protocol bridge now connects an external energy-management system to the Victron ESS, while keeping the virtual Solis interface, the control logic and the operational monitoring in one Node-RED project.
+
+## Release references
+
+The following release branches preserve the project documentation as it evolved:
+
+- [V1.0](https://github.com/pieterjanvz/victron-solis-modbus/tree/V1.0)
+- [V2.0](https://github.com/pieterjanvz/victron-solis-modbus/tree/V2.0)
+- [V2.2](https://github.com/pieterjanvz/victron-solis-modbus/tree/V2.2)
+- [V2.3](https://github.com/pieterjanvz/victron-solis-modbus/tree/V2.3)
+- [V3.0](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.0)
+- [V3.1](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.1)
+- [V3.2](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.2)
+- [V3.3](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.3)
+- [V3.4](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.4)
+
+*The documented release sequence has no V2.1 branch.*
