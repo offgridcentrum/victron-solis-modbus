@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - For a positive request, the grid setpoint is not allowed below this boundary.
   - For a negative request, the grid setpoint is not allowed above this boundary.
   - A zero request does not apply this additional boundary.
+- **Zero setpoint neutralisation**
+  - After the grid-setpoint calculation and applicable limits, any final setpoint between `-200 W` and `+200 W` (inclusive) is sent as `0 W`, preventing small residual values from causing unnecessary grid import or export.
 
 ## [V3.3] - 2026-12-20
 
