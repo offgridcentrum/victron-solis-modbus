@@ -541,6 +541,26 @@ The write log can display information such as:
 
 **A successful Modbus write response does not mean that the Victron system changed state.** Writable virtual values are stored only in the proxy's Node-RED flow context. Writes to protected live telemetry and identity registers are acknowledged and logged but do not override the live values. No write command is forwarded to Victron or connected equipment.
 
+## Optional VRM virtual temperature sensors
+
+The repository also includes [VirtualTempSensors.json](VirtualTempSensors.json). This optional Node-RED flow adds two Victron Generic Temperature Sensor devices so the values can be made available in VRM:
+
+- **Grid Setpoint** – the grid setpoint actually offered by the Tibber ESS controller (`solis_pi.out`).
+- **Grid Power** – the measured grid power from the cached Victron measurement (`solis_raw.gridTotal`).
+
+The values are passed through numerically without scaling. The sensors use TemperatureType `2` (Generic). They are intended as a convenient way to expose these two live power values to VRM history and visualisation; VRM may present them using temperature-oriented labels or units because the Victron device type is a temperature sensor.
+
+### Installation
+
+1. Open [VirtualTempSensors.json](VirtualTempSensors.json) from the V3.4 branch and download the raw JSON file.
+2. In Node-RED, use **Menu → Import** and import the JSON.
+3. Connect the two outputs of the function node to their corresponding Victron virtual temperature sensor nodes, as supplied.
+4. Deploy and verify that both virtual sensors appear in the GX device list and subsequently in VRM.
+
+**Important – Node-RED flow context:** the function reads `solis_pi` and `solis_raw` using `flow.get()`. Node-RED flow context is local to a tab. For the supplied JSON to work unchanged, the sensor function must be placed on the **same Node-RED flow tab** as the functions that write these two context values. Importing the JSON as a separate tab will not share those values automatically. If you want to keep the sensors on a separate tab, change the producer functions to publish the required values in global context and change the sensor function to read them with `global.get()`.
+
+The grid-power input is accepted only while its cached sample is no older than 30 seconds. The Grid Setpoint output is available while the ESS controller has a valid `solis_pi.out` value. These sensors are read-only monitoring outputs; they do not change the ESS setpoint or grid-power control.
+
 ## Home Assistant and MQTT
 
 Home Assistant can read Victron system data without using the built-in Modbus TCP server.
