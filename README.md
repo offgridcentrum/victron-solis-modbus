@@ -543,23 +543,25 @@ The write log can display information such as:
 
 ## Optional VRM virtual temperature sensors
 
-The repository also includes [VirtualTempSensors.json](VirtualTempSensors.json). This optional Node-RED flow adds two Victron Generic Temperature Sensor devices so the values can be made available in VRM:
+The repository also includes [VirtualTempSensors.json](VirtualTempSensors.json). This optional Node-RED flow adds **four Victron Generic Temperature Sensor devices** so the following live power values can be made available in VRM:
 
 - **Grid Setpoint** – the grid setpoint actually offered by the Tibber ESS controller (`solis_pi.out`).
 - **Grid Power** – the measured grid power from the cached Victron measurement (`solis_raw.gridTotal`).
+- **Tibber ASK** – the signed Tibber battery-power request decoded from virtual Remote Dispatch registers `44106` and `44107`. The signed 32-bit register value is converted from 10 W steps to watts.
+- **DC Battery Power** – the measured DC battery power from `solis_raw.batteryW`; positive means charging and negative means discharging.
 
-The values are passed through numerically without scaling. The sensors use TemperatureType `2` (Generic). They are intended as a convenient way to expose these two live power values to VRM history and visualisation; VRM may present them using temperature-oriented labels or units because the Victron device type is a temperature sensor.
+The values are passed through numerically without additional scaling, except for Tibber ASK, which is converted from the register's 10 W units to watts. All four sensors use TemperatureType `2` (Generic). They are intended as a convenient way to expose these power values to VRM history and visualisation; VRM may present them using temperature-oriented labels or units because the Victron device type is a temperature sensor.
 
 ### Installation
 
 1. Open [VirtualTempSensors.json](VirtualTempSensors.json) from the V3.4 branch and download the raw JSON file.
-2. In Node-RED, use **Menu → Import** and import the JSON into the **existing flow tab that contains the Tibber ESS controller and the `solis_raw` cache**. In the import dialog, choose the current/existing flow rather than creating a separate tab.
-3. The function node and both Victron virtual temperature sensor nodes are already connected in the supplied JSON. No manual wiring is required.
-4. Deploy and verify that both virtual sensors appear in the GX device list and subsequently in VRM.
+2. In Node-RED, use **Menu → Import** and import the JSON into the **existing flow tab that contains the Tibber ESS controller and its source context values**. In the import dialog, choose the current/existing flow rather than creating a separate tab.
+3. The function node has four outputs and all four Victron virtual temperature sensor nodes are already connected in the supplied JSON. No manual wiring is required.
+4. Deploy and verify that all four virtual sensors appear in the GX device list and subsequently in VRM.
 
-**Important – Node-RED flow context:** the function reads `solis_pi` and `solis_raw` using `flow.get()`. Node-RED flow context is local to a tab. The sensor function must therefore be on the **same Node-RED flow tab** as the functions that write these context values. If you import the JSON as a separate tab, it will not see the existing tab's `solis_pi` or `solis_raw` values, even though the sensor nodes are correctly wired to the function node. If you deliberately want to keep the sensors on a separate tab, you must change the producer functions to publish the required values in global context and change the sensor function to read them with `global.get()`.
+**Important – Node-RED flow context:** the function reads `solis_pi`, `solis_raw` and `solis_virtual_registers` using `flow.get()`. Node-RED flow context is local to a tab. The sensor function must therefore be on the **same Node-RED flow tab** as the functions that write these context values. If you import the JSON as a separate tab, it will not see the existing tab's data, even though the sensor nodes are correctly wired to the function node. If you deliberately want to keep the sensors on a separate tab, you must change the producer functions to publish the required values in global context and change the sensor function to read them with `global.get()`.
 
-The grid-power input is accepted only while its cached sample is no older than 30 seconds. The Grid Setpoint output is available while the ESS controller has a valid `solis_pi.out` value. These sensors are read-only monitoring outputs; they do not change the ESS setpoint or grid-power control.
+The cached Grid Power and DC Battery Power measurements are accepted only while their samples are no older than 30 seconds. Grid Setpoint is available while the ESS controller has a valid `solis_pi.out` value. Tibber ASK is read from the virtual Remote Dispatch register cache. When a source value is unavailable or stale, the corresponding output is not updated. These sensors are read-only monitoring outputs; they do not change the ESS setpoint, Tibber request or battery control.
 
 ## Home Assistant and MQTT
 
