@@ -100,6 +100,26 @@ Making the deadband proportional exposed a related ramp-control issue. If the co
 
 V3.4 is not a completely new controller. It is the result of the successive steps that came before it: a virtual Solis interface, a Tibber Remote Dispatch emulator, a Victron control layer, installation-aware PI regulation, grid-limit handling and feedback-based DESS management. The latest changes strengthen the way that control is delivered and bounded.
 
+## V3.5 — Making measurement handling resilient and the ramp responsive
+
+V3.5 focuses on making the ESS controller more tolerant of real-world measurement availability while improving how quickly it can reach a requested operating point. It also brings the VRM monitoring sensors into the main flow so the release is easier to install and maintain.
+
+A key change is that **PV data is now optional for the ESS controller**. The controller combines whichever PV sources have fresh data. If none are available, it uses `0 W` and records `pvAvailable = false`. Missing PV no longer blocks regulation or starts the missing-data timeout. This distinction matters because a system without a currently reporting PV source must still be able to regulate its battery and grid power.
+
+Household-load validation is now based on the detected phase count. A single-phase installation needs only fresh L1 consumption data; a three-phase installation needs fresh L1, L2 and L3 data. This avoids making a single-phase system wait for measurements on phases it does not use, while ensuring that a three-phase calculation is not based on an incomplete load sum.
+
+Battery feedback and household load remain required for a valid PI calculation. When either is missing or stale, the controller holds the last normal grid setpoint and starts a 60-second timeout. If the required data does not return within that period, the controller clears the Victron grid-setpoint override and resets its PI state. When valid data returns, the missing-data timer is reset. PV availability is deliberately excluded from this timeout.
+
+The controller ramp was also made substantially faster. Instead of the earlier step based on 500 W at a 60 kW reference scale, V3.5 uses approximately **RatedPower / 10 per second**, with a minimum step of 100 W. This gives a nominal ramp duration of roughly ten seconds to RatedPower. In addition, when no prior ramp value is available, the ramp starts from the current net household demand (`home load − PV`) rather than from zero. The proportional zero-setpoint deadband remains in place at the V3.4 reference of 13,500 W = 200 W.
+
+The PI integral gain was increased from `0.015` to `0.030`. The controller continues to compare the Tibber DC request and measured DC battery power after converting them to AC using the configured efficiency estimate. Peak Shaving and the MultiPlus GridLimit fallback continue to bound the grid setpoint. The V3.4 directional ASK-based grid-setpoint boundary is no longer used in V3.5.
+
+V3.5 also changes the supplied grid-power input from `com.victronenergy.grid/0` to `com.victronenergy.grid/30` (EM540 Grid). This matches the meter service selected in the V3.5 export; installations with a different service instance must adjust that input node.
+
+Finally, the four Generic Temperature Sensor devices for Grid Setpoint Override, Grid Power, Tibber Ask and Battery Power are now included in the main flow. This removes the need to import the separate `VirtualTempSensors.json` helper flow used with V3.4. The FlowFuse Dashboard dependency is updated to version `1.32.0`.
+
+The V3.5 export contains a monitoring integration issue that should be resolved: the Grid Setpoint virtual sensor reads `solis_pi.out`, but the new controller stores its ramp state as `solis_pi.rampOut` and no longer writes `solis_pi.out`. The Grid Setpoint sensor therefore needs to read the current controller output/status field before its value can be treated as reliable. The other three integrated sensors read their respective source data.
+
 ## The evolution in perspective
 
 Looking back, the development follows a clear progression.
@@ -121,5 +141,6 @@ The following release branches preserve the project documentation as it evolved:
 - [V3.2](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.2)
 - [V3.3](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.3)
 - [V3.4](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.4)
+- [V3.5](https://github.com/pieterjanvz/victron-solis-modbus/tree/V3.5)
 
 *The documented release sequence has no V2.1 branch.*
