@@ -118,7 +118,7 @@ V3.5 also changes the supplied grid-power input from `com.victronenergy.grid/0` 
 
 Finally, the four Generic Temperature Sensor devices for Grid Setpoint Override, Grid Power, Tibber Ask and Battery Power are now included in the main flow. This removes the need to import the separate `VirtualTempSensors.json` helper flow used with V3.4. The FlowFuse Dashboard dependency is updated to version `1.32.0`.
 
-The V3.5 export contains a monitoring integration issue that should be resolved: the Grid Setpoint virtual sensor reads `solis_pi.out`, but the new controller stores its ramp state as `solis_pi.rampOut` and no longer writes `solis_pi.out`. The Grid Setpoint sensor therefore needs to read the current controller output/status field before its value can be treated as reliable. The other three integrated sensors read their respective source data.
+The first V3.5 export exposed a mismatch in the Grid Setpoint monitoring sensor: it still read `solis_pi.out`, although the controller stores its ramp state as `solis_pi.rampOut` and publishes the calculated setpoint through `solis_control_view.gridSetpoint`. The sensor was corrected to read that controller-status field. It intentionally uses `gridSetpoint`, not `outputSetpoint`, because the latter can temporarily reflect the `-1 W` heartbeat pulse sent to maintain the Victron override. When control is inactive, the status field is `null`; the Generic Temperature Sensor helper maps missing values to `0 W`.
 
 ## The evolution in perspective
 
