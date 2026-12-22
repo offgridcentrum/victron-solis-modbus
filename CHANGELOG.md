@@ -24,11 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Changed
 
-- **Faster, RatedPower-scaled ramp**
-  - Changed `MAX_STEP` to approximately RatedPower / 10 per second, with a 100 W minimum.
-  - The ramp now starts from current net household demand (`home load − PV`) instead of starting from zero when no previous ramp value exists.
-- **PI integral gain**
-  - Increased `KI` from `0.015` to `0.030`.
+- **RatedPower-scaled ramp and zero-setpoint deadband**
+  - Tuned `MAX_STEP` to a reference of 200 W/s at 13,500 W RatedPower, with a 100 W minimum. At 48,000 W RatedPower this is approximately 711 W/s.
+  - Scaled `ZERO_DEADBAND` using the same 200/13,500 reference (±200 W at 13,500 W RatedPower; approximately ±711 W at 48,000 W).
+  - The ramp starts from current net household demand (`home load − PV`) instead of starting from zero when no previous ramp value exists.
+- **PI integral gain and response to Victron latency**
+  - Reduced `KI` from `0.030` to `0.010`, retaining `KP = 0.50`.
+  - Slows integral compensation because Victron may still be responding to the previous setpoint when Tibber issues its next request after approximately 10 seconds; this reduces the risk of accumulated correction and setpoint oscillation.
 - **Grid meter input**
   - Changed the supplied grid-power input service from `com.victronenergy.grid/0` to `com.victronenergy.grid/30` (EM540 Grid). Adapt the service instance if the target installation uses another meter.
 - **Dashboard dependency**
