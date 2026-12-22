@@ -2,7 +2,7 @@
 
 A Node-RED based virtual Solis S6-EH1P / S6-EH3P Modbus TCP interface using live data from a Victron GX device running Venus OS.
 
-This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. Alongside the Modbus proxy, the Node-RED flow provides an active ESS control layer. When the central ESS Control switch and Tibber Remote Dispatch are both active, the controller uses PI regulation to translate the signed Tibber battery-power request into a Victron ESS grid-setpoint override and manages DESS mode. The controller also applies the Remote Dispatch grid-charge setting, Victron Peak Shaving limits and the MultiPlus GridLimit fallback, together with a directional grid-setpoint boundary based on the Tibber request and net household demand. The dashboard exposes the Remote Dispatch registers and internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are stored in the proxy's virtual register/coil area; the Modbus server itself never forwards those writes to Victron. The separate ESS control layer can issue Victron commands when enabled. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
+This project converts live Victron system measurements into Solis-compatible Modbus registers and emulates the Solis Remote Dispatch register area in virtual storage. Alongside the Modbus proxy, the Node-RED flow provides an active ESS control layer. When the central ESS Control switch and Tibber Remote Dispatch are both active, the controller uses PI regulation to translate the signed Tibber battery-power request into a Victron ESS grid-setpoint override and manages DESS mode. The controller also applies the Remote Dispatch grid-charge setting, Victron Peak Shaving limits and the MultiPlus GridLimit fallback. Its PI loop uses fresh battery feedback, phase-aware household-load measurements, optional PV data, a RatedPower-scaled ramp and a 60-second timeout for missing required measurements. The dashboard exposes the Remote Dispatch registers and internal control status, including the calculated and most recently offered grid setpoint. Modbus writes are stored in the proxy's virtual register/coil area; the Modbus server itself never forwards those writes to Victron. The separate ESS control layer can issue Victron commands when enabled. This project provides a virtual Solis-compatible interface combined with active Victron battery control. It does not communicate with a physical Solis inverter.
 
 ## Features
 
@@ -28,7 +28,11 @@ This project converts live Victron system measurements into Solis-compatible Mod
 - Emulates Remote Dispatch registers 44100–44199 in virtual storage only.
 - Includes a Node-RED control layer that interprets Tibber Remote Dispatch settings and can write DESS control and the ESS grid-setpoint override to Victron.
 - Supports limiting Tibber charging requests to available PV surplus when the Remote Dispatch `DisableCharge` request is active.
-- Uses cached measurements with a 30-second stale-data timeout.
+- Treats PV as optional in the ESS controller; no fresh PV sources are interpreted as `0 W` and reported through `pvAvailable`.
+- Requires fresh household-load data according to the detected phase count: L1 for single-phase systems, L1/L2/L3 for three-phase systems.
+- Holds the last grid setpoint for up to 60 seconds when required household-load or battery-feedback data is missing, then clears the override and resets PI state.
+- Includes four Victron Generic Temperature Sensor nodes in the main flow for Grid Setpoint, Grid Power, Tibber ASK and DC Battery Power.
+- Uses a 30-second freshness limit for cached source measurements.
 
 ## Architecture
 
@@ -104,7 +108,7 @@ The exported flow currently uses the following input services and paths. Device 
 
 | Measurement | Service | D-Bus path |
 |---|---|---|
-| Grid power | `com.victronenergy.grid/0` | `/Ac/Power` |
+| Grid power | `com.victronenergy.grid/30` (EM540 Grid) | `/Ac/Power` |
 | AC PV 1 / 2 power | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Power` |
 | DC PV 1 / 2 power | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/Power` |
 | AC PV lifetime energy | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Energy/Forward` |
@@ -123,7 +127,7 @@ The exported flow currently uses the following input services and paths. Device 
 | AC export current limit (Peak Shaving) | `com.victronenergy.settings` | `/Settings/CGwacs/AcExportLimit` |
 | MultiPlus GridLimit (AC input current limit) | `com.victronenergy.vebus/276` | `/Ac/In/1/CurrentLimit` |
 
-The service instance numbers shown above are examples from the exported flow, not universal identifiers. The proxy combines the available fresh PV sources and the available fresh L1/L2/L3 consumption measurements. A missing optional PV source does not automatically invalidate the other PV sources.
+The service instance numbers shown above are examples from the exported flow, not universal identifiers. In V3.5 the grid-power input is configured for `com.victronenergy.grid/30` (EM540 Grid); installations using another grid meter must select the correct service instance. The Modbus register map combines whichever PV sources are fresh. The ESS controller treats PV as optional and uses `0 W` when none are fresh. For the controller's household-load calculation, a single-phase system requires fresh L1 data, while a three-phase system requires fresh L1, L2 and L3 data.
 
 ## Port 502 access
 
@@ -541,27 +545,20 @@ The write log can display information such as:
 
 **A successful Modbus write response does not mean that the Victron system changed state.** Writable virtual values are stored only in the proxy's Node-RED flow context. Writes to protected live telemetry and identity registers are acknowledged and logged but do not override the live values. No write command is forwarded to Victron or connected equipment.
 
-## Optional VRM virtual temperature sensors
+## VRM virtual power sensors
 
-The repository also includes [VirtualTempSensors.json](VirtualTempSensors.json). This optional Node-RED flow adds **four Victron Generic Temperature Sensor devices** so the following live power values can be made available in VRM:
+V3.5 integrates the four Victron Generic Temperature Sensor devices directly into the main `victron-solis-modbus.json` flow. The separate `VirtualTempSensors.json` import used with V3.4 is no longer required and is not included in the V3.5 branch.
 
-- **Grid Setpoint** – the grid setpoint actually offered by the Tibber ESS controller (`solis_pi.out`).
-- **Grid Power** – the measured grid power from the cached Victron measurement (`solis_raw.gridTotal`).
-- **Tibber ASK** – the signed Tibber battery-power request decoded from virtual Remote Dispatch registers `44106` and `44107`. The signed 32-bit register value is converted from 10 W steps to watts.
-- **DC Battery Power** – the measured DC battery power from `solis_raw.batteryW`; positive means charging and negative means discharging.
+The four read-only monitoring sensors expose:
 
-The values are passed through numerically without additional scaling, except for Tibber ASK, which is converted from the register's 10 W units to watts. All four sensors use TemperatureType `2` (Generic). They are intended as a convenient way to expose these power values to VRM history and visualisation; VRM may present them using temperature-oriented labels or units because the Victron device type is a temperature sensor.
+- **Grid Setpoint Override (W)** – intended to show the grid setpoint offered by the ESS controller.
+- **Grid Power (W)** – measured grid power from `solis_raw.gridTotal`.
+- **Tibber Ask (W)** – signed Tibber battery-power request decoded from Remote Dispatch registers `44106` and `44107`, converted from 10 W register steps to watts.
+- **Battery Power (W)** – measured DC battery power from `solis_raw.batteryW`; positive means charging and negative means discharging.
 
-### Installation
+All four sensors use TemperatureType `2` (Generic). Values are represented numerically in watts without additional scaling, apart from the Tibber ASK conversion. VRM may display them using temperature-oriented labels or units because the Victron virtual device type is a temperature sensor. The sensor function runs from the main flow and reads the flow context directly; no separate import, tab or manual wiring is required.
 
-1. Open [VirtualTempSensors.json](VirtualTempSensors.json) from the V3.4 branch and download the raw JSON file.
-2. In Node-RED, use **Menu → Import** and import the JSON into the **existing flow tab that contains the Tibber ESS controller and its source context values**. In the import dialog, choose the current/existing flow rather than creating a separate tab.
-3. The function node has four outputs and all four Victron virtual temperature sensor nodes are already connected in the supplied JSON. No manual wiring is required.
-4. Deploy and verify that all four virtual sensors appear in the GX device list and subsequently in VRM.
-
-**Important – Node-RED flow context:** the function reads `solis_pi`, `solis_raw` and `solis_virtual_registers` using `flow.get()`. Node-RED flow context is local to a tab. The sensor function must therefore be on the **same Node-RED flow tab** as the functions that write these context values. If you import the JSON as a separate tab, it will not see the existing tab's data, even though the sensor nodes are correctly wired to the function node. If you deliberately want to keep the sensors on a separate tab, you must change the producer functions to publish the required values in global context and change the sensor function to read them with `global.get()`.
-
-The cached Grid Power and DC Battery Power measurements are accepted only while their samples are no older than 30 seconds. Grid Setpoint is available while the ESS controller has a valid `solis_pi.out` value. Tibber ASK is read from the virtual Remote Dispatch register cache. When a source value is unavailable or stale, the corresponding output is not updated. These sensors are read-only monitoring outputs; they do not change the ESS setpoint, Tibber request or battery control.
+**V3.5 integration check:** the Grid Setpoint sensor function currently reads `solis_pi.out`, but the V3.5 controller stores its ramp state as `solis_pi.rampOut` and does not write an `out` property. Therefore, the Grid Setpoint sensor may report `0 W` until that source reference is aligned with the controller's current status data. The other three sensors read their respective grid, Remote Dispatch and battery sources. This is a known integration issue in the current V3.5 JSON and should be corrected before relying on the Grid Setpoint sensor for monitoring.
 
 ## Home Assistant and MQTT
 
@@ -597,7 +594,7 @@ The supplied flow contains two Victron GUI virtual controls in the Modbus group:
 | Modbus ESS Control | Virtual switch, On / Off | Master enable for the active Victron ESS control function. Defaults to Off when no saved On state is restored. |
 | Modbus Power ask | Virtual indicator | Displays the signed Tibber power request when local control and external Remote Dispatch are both active; otherwise it displays zero with a status/unit message describing the control states. |
 
-There is no manual grid-setpoint slider in the V3.3 JSON. The former manual grid-setpoint path and its persistence are not part of this flow. The controller uses the Tibber target in Remote Dispatch registers 44106 and 44107 when all enable conditions are met.
+There is no manual grid-setpoint slider in the V3.5 JSON. The former manual grid-setpoint path and its persistence are not part of this flow. The controller uses the Tibber target in Remote Dispatch registers 44106 and 44107 when all enable conditions are met.
 
 ### ESS Control
 
@@ -656,15 +653,15 @@ The central enable is stored as solis_victron_control_enabled. Tibber control is
 
 The signed 32-bit Tibber power request is read from registers 44106 and 44107, high word first, and multiplied by 10 W.
 
-When central control is Off or Tibber Remote Dispatch is not active, the function resets its PI state, targets DESS payload 1, and clears the ESS grid-setpoint override by sending null when a clear is required. While Tibber control is active, it targets DESS payload 0 and controls the grid-setpoint override. The current flow does not apply a manual grid setpoint.
+When central control is Off or Tibber Remote Dispatch is not active, the function resets its PI state, targets DESS payload 1, and clears the ESS grid-setpoint override by sending null when a clear is required. While Tibber control is active, it targets DESS payload 0 and controls the grid-setpoint override. The current flow does not apply a manual grid setpoint. V3.5 also starts its grid-setpoint ramp from the current net household demand (`home load − PV`) rather than assuming a zero starting point. The ramp step is scaled to RatedPower at approximately one tenth of RatedPower per second, with a minimum step of 100 W. Small final grid setpoints are neutralised to zero using a proportional deadband (13,500 W RatedPower corresponds to 200 W).
 
 The Remote Dispatch failsafe timer is maintained by the Modbus server. When it expires, the server clears register 44100 and the controller no longer treats Tibber dispatch as active.
 
 ### PI controller and battery power
 
-The controller compares the requested battery power with measured Victron battery power. Positive battery power means charging; negative battery power means discharging. The error is the requested battery power minus measured battery power. A 25 W deadband suppresses small errors. The proportional and integral terms correct the AC grid-power setpoint; the integral state is reset when the target or control source changes, and anti-windup limits integral accumulation when the correction saturates.
+The controller compares the requested battery power with measured Victron battery power. Positive battery power means charging; negative battery power means discharging. The error is the requested battery power minus measured battery power, with both values converted to AC using the configured 90% efficiency estimate. A 25 W deadband suppresses small errors. The proportional gain is `KP = 0.50` and the integral gain is `KI = 0.030`. Anti-windup limits integral accumulation when the correction or an active charging/grid limit saturates. A new Tibber target resets the integrator while retaining the current ramp position.
 
-The PI function is triggered every second. It requires fresh PV and home-load measurements (maximum age 30 seconds) before calculating a new grid setpoint. Battery feedback is also checked for freshness; if it is unavailable or stale, the controller holds the previous grid setpoint and skips the PI calculation.
+The PI function is triggered every second. Source measurements are considered fresh for up to 30 seconds. PV is optional: if no PV source is fresh, the controller uses `0 W` and sets `pvAvailable` to `false`; missing PV does not start the missing-data timeout. Household load is mandatory and phase-aware: single-phase operation requires fresh L1 data, while three-phase operation requires fresh L1, L2 and L3 data. Battery DC feedback is also mandatory for PI calculation. If household-load or battery-feedback data is missing, the controller holds the last normal grid setpoint for up to 60 seconds. Once the timeout expires, it clears the grid-setpoint override and resets PI state. When valid required data returns, the missing-data timer is reset.
 
 ### Remote Dispatch register 44108 and DisableCharge
 
@@ -859,7 +856,7 @@ The virtual Modbus interface is intended for monitoring and data integration. Th
 
 The current flow controls the ESS through the temporary Hub4 override at `/Overrides/Setpoint`; it does not change the permanent ESS Grid Setpoint setting. When upgrading from an older flow, verify that the permanent setting still has the intended value.
 
-A previous flow may also have left a Hub4 override active. V3.4 includes a reset Inject node that sends JSON `null` to the grid-setpoint, maximum-charge-power and maximum-discharge-power override paths to release those overrides when required.
+A previous flow may also have left a Hub4 override active. V3.5 retains a reset Inject node that sends JSON `null` to the grid-setpoint, maximum-charge-power and maximum-discharge-power override paths to release those overrides when required. The V3.5 controller also clears the grid-setpoint override after its 60-second timeout for missing required household-load or battery-feedback data. The V3.4 directional ASK-based grid-setpoint boundary is no longer part of the V3.5 controller.
 
 ## License
 
