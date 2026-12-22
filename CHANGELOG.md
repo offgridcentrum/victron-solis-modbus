@@ -24,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ### Changed
 
+- **RatedPower storage and register scaling**
+  - The Cache function stores VE.Bus /Ac/Out/NominalInverterPower as raw watts in solis_rated_power.
+  - The ESS controller uses that value directly in watts for RatedPower-based control limits.
+  - Only Modbus register 33067 is scaled by dividing RatedPower by 10; Peak Shaving and MultiGridLimit do not cap this nominal-capacity register.
+
 - **RatedPower-scaled ramp and zero-setpoint deadband**
   - Tuned `MAX_STEP` to a reference of 200 W/s at 13,500 W RatedPower, with a 100 W minimum. At 48,000 W RatedPower this is approximately 711 W/s.
   - Scaled `ZERO_DEADBAND` using the same 200/13,500 reference (±200 W at 13,500 W RatedPower; approximately ±711 W at 48,000 W).
