@@ -1,6 +1,6 @@
 # Modbus Register Map
 
-This document describes the register mapping implemented by the V3.1 Node-RED flow. It emulates selected Solis S6-EH1P / S6-EH3P registers using Victron GX measurements. It is a virtual interface and does not communicate with a physical Solis inverter.
+This document describes the register mapping implemented by the V3.5 Node-RED flow. It emulates selected Solis S6-EH1P / S6-EH3P registers using Victron GX measurements. It is a virtual interface and does not communicate with a physical Solis inverter.
 
 ## General information
 
@@ -27,9 +27,9 @@ The server supports read/write function codes. Writes affect only virtual storag
 | 33003 | UINT16 | Protocol version | Fixed 0 |
 | 33004–33019 | ASCII | Serial number | eth0 MAC formatted as S2WLST + MAC without colons; fallback S2WLSTFAKE001 |
 | 33021 | UINT16 | DSP firmware subversion | Simulated 162 (0xA2) |
-| 33029–33030 | UINT32 | Lifetime PV energy | Sum of available AC/DC PV energy counters |
-| 33057–33058 | UINT32 | Total PV power | Sum of available AC PV 1/2 and DC PV 1/2, W |
-| 33067 | UINT16 | Rated power | Victron nominal inverter power in 10 W units |
+| 33029–33030 | UINT32 | Lifetime PV energy | Not populated by the V3.5 register-map function; reads as 0 |
+| 33057–33058 | UINT32 | Total PV power | Not populated by the V3.5 register-map function; reads as 0 |
+| 33067 | UINT16 | Rated apparent power | Raw Victron nominal inverter power in watts divided by 10; one register count represents 10 W |
 | 33069 | UINT16 | HMI firmware subversion | Simulated 3 |
 | 33070 | UINT16 | Warning/fault | Fixed 0 |
 | 33121 | UINT16 | Battery operating status | 1 when fresh battery power and SOC are both available; else 0 |
@@ -92,7 +92,7 @@ Measurements are cached with timestamps and are considered fresh for 30 seconds.
 
 Service instance numbers are those in the exported flow and can differ between installations. Check actual Venus OS services and paths when adapting the flow.
 
-PV power sums all available fresh AC/DC PV sources. Home load sums available fresh L1/L2/L3 measurements. Missing individual sources are ignored; if no source for a total is available, the measurement is unavailable rather than a valid zero. Lifetime PV energy sums available AC/DC counters and retains the last valid total if all sources become unavailable.
+The builder calculates PV power (pv) and lifetime PV energy (kwh) from available fresh AC/DC sources for the internal solis_view data. In V3.5 these two calculated values are not assigned to Modbus registers 33057–33058 or 33029–33030; those register addresses therefore read as 0. Home load is written to 33146–33147 and sums whichever fresh L1/L2/L3 measurements are available. Missing individual sources are ignored; if no source for a total is available, the internal measurement is unavailable rather than a valid zero.
 
 ## Remote Dispatch registers (44100–44199)
 
