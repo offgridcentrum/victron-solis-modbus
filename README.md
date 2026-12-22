@@ -558,7 +558,7 @@ The four read-only monitoring sensors expose:
 
 All four sensors use TemperatureType `2` (Generic). Values are represented numerically in watts without additional scaling, apart from the Tibber ASK conversion. VRM may display them using temperature-oriented labels or units because the Victron virtual device type is a temperature sensor. The sensor function runs from the main flow and reads the flow context directly; no separate import, tab or manual wiring is required.
 
-**V3.5 integration check:** the Grid Setpoint sensor function currently reads `solis_pi.out`, but the V3.5 controller stores its ramp state as `solis_pi.rampOut` and does not write an `out` property. Therefore, the Grid Setpoint sensor may report `0 W` until that source reference is aligned with the controller's current status data. The other three sensors read their respective grid, Remote Dispatch and battery sources. This is a known integration issue in the current V3.5 JSON and should be corrected before relying on the Grid Setpoint sensor for monitoring.
+The Grid Setpoint sensor reads `solis_control_view.gridSetpoint`, which is the calculated grid setpoint from the controller. It deliberately does not use `outputSetpoint`, because that value can temporarily contain the `-1 W` heartbeat pulse sent to keep the Victron override alive. When the controller is disabled or Tibber Remote Dispatch is inactive, `gridSetpoint` is `null`; the Generic Temperature Sensor helper represents missing values as `0 W`.
 
 ## Home Assistant and MQTT
 
