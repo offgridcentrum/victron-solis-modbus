@@ -1,5 +1,63 @@
 [
     {
+        "id": "830218b07d25f9f4",
+        "type": "inject",
+        "z": "8541e47c1dd18b02",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "1",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 1670,
+        "y": 60,
+        "wires": [
+            [
+                "ce5ad5440de87441"
+            ]
+        ]
+    },
+    {
+        "id": "ce5ad5440de87441",
+        "type": "function",
+        "z": "8541e47c1dd18b02",
+        "name": "functionGrid Setpoint -> Victron Generic Temperature Sensor 5",
+        "func": "\n// Grid Setpoint + Grid Power + Tibber ASK + DC Battery Power\n// -> Victron Generic Temperature Sensors\n//\n// Uitgang 1: Grid Setpoint uit solis_pi.out\n// Uitgang 2: Grid Power uit solis_raw.gridTotal\n// Uitgang 3: Tibber ASK uit solis_virtual_registers 44106/44107\n// Uitgang 4: DC Battery Power uit solis_raw.batteryW\n//\n// Alle waarden rechtstreeks in W, zonder aanvullende schaling.\n// Tibber ASK wordt omgerekend van registerstappen van 10 W.\n//\n// TemperatureType:\n// 2 = Generic\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\n\nconst raw = flow.get(\"solis_raw\") || {};\n\n// --------------------------------------------------\n// HULPFUNCTIE: CONTROLE OP VERSE RAW-MEETWAARDEN\n// --------------------------------------------------\n\nconst getRaw = key => {\n    const entry = raw[key];\n\n    if (\n        Array.isArray(entry) &&\n        entry.length >= 2 &&\n        now - entry[1] >= 0 &&\n        now - entry[1] <= MAX_AGE &&\n        entry[0] !== null &&\n        entry[0] !== undefined &&\n        Number.isFinite(Number(entry[0]))\n    ) {\n        return Number(entry[0]);\n    }\n\n    return null;\n};\n\n// --------------------------------------------------\n// HULPFUNCTIE: GENERIC TEMPERATURE SENSOR\n// --------------------------------------------------\n\nconst makeOutput = value => {\n    if (\n        value === null ||\n        value === undefined ||\n        !Number.isFinite(Number(value))\n    ) {\n        return null;\n    }\n\n    return {\n        payload: {\n            \"/Temperature\": Number(value),\n            \"/TemperatureType\": 2\n        }\n    };\n};\n\n// --------------------------------------------------\n// UITGANG 1 - GRID SETPOINT\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\n\nconst output1 = makeOutput(\n    pi.out !== null && pi.out !== undefined\n        ? Number(pi.out)\n        : null\n);\n\n// --------------------------------------------------\n// UITGANG 2 - GRID POWER\n// --------------------------------------------------\n\nconst gridPower = getRaw(\"gridTotal\");\nconst output2 = makeOutput(gridPower);\n\n// --------------------------------------------------\n// UITGANG 3 - TIBBER ASK\n// --------------------------------------------------\n\n// Tibber request:\n// 44106 = high word\n// 44107 = low word\n// Signed 32-bit, in steps of 10 W.\n\nconst regs = flow.get(\"solis_virtual_registers\") || {};\n\nlet tibberAsk = null;\n\nconst hi = Number(regs[44106]);\nconst lo = Number(regs[44107]);\n\nif (\n    Number.isInteger(hi) &&\n    hi >= 0 && hi <= 65535 &&\n    Number.isInteger(lo) &&\n    lo >= 0 && lo <= 65535\n) {\n    let request = hi * 65536 + lo;\n\n    if (request >= 2147483648) {\n        request -= 4294967296;\n    }\n\n    tibberAsk = request * 10;\n}\n\nconst output3 = makeOutput(tibberAsk);\n\n// --------------------------------------------------\n// UITGANG 4 - DC BATTERY POWER\n// --------------------------------------------------\n\nconst batteryPower = getRaw(\"batteryW\");\nconst output4 = makeOutput(batteryPower);\n\n// --------------------------------------------------\n// VIER UITGANGEN\n// --------------------------------------------------\n\nreturn [\n    output1,\n    output2,\n    output3,\n    output4\n];\n",
+        "outputs": 4,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 2030,
+        "y": 60,
+        "wires": [
+            [
+                "c9fefa6d7229de3b"
+            ],
+            [
+                "3d73c0b5426fcfb8"
+            ],
+            [
+                "75b69ae97a3f63e9"
+            ],
+            [
+                "399a89656e6ba400"
+            ]
+        ]
+    },
+    {
         "id": "c9fefa6d7229de3b",
         "type": "victron-virtual",
         "z": "8541e47c1dd18b02",
@@ -73,33 +131,10 @@
         "include_temp_battery": false,
         "temp_battery_voltage": 3.3,
         "start_disconnected": false,
-        "x": 2440,
-        "y": 40,
+        "x": 2400,
+        "y": 60,
         "wires": [
             []
-        ]
-    },
-    {
-        "id": "ce5ad5440de87441",
-        "type": "function",
-        "z": "8541e47c1dd18b02",
-        "name": "functionGrid Setpoint -> Victron Generic Temperature Sensor 5",
-        "func": "\n// Grid Setpoint + Grid Power -> Victron Generic Temperature Sensors\n//\n// Uitgang 1: Grid Setpoint uit solis_pi.out\n// Uitgang 2: Grid Power uit solis_raw.gridTotal\n//\n// Beide waarden rechtstreeks doorgeven, zonder schaling.\n//\n// TemperatureType:\n// 2 = Generic\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\n\n// --------------------------------------------------\n// GRID SETPOINT - UITGANG 1\n// --------------------------------------------------\n\nconst pi = flow.get(\"solis_pi\") || {};\nconst gridSetpoint = Number(pi.out);\n\nlet output1 = null;\n\nif (\n    pi.out !== null &&\n    pi.out !== undefined &&\n    Number.isFinite(gridSetpoint)\n) {\n    output1 = {\n        payload: {\n            \"/Temperature\": gridSetpoint,\n            \"/TemperatureType\": 2\n        }\n    };\n}\n\n// --------------------------------------------------\n// GRID POWER - UITGANG 2\n// --------------------------------------------------\n\nconst raw = flow.get(\"solis_raw\") || {};\nconst gridEntry = raw.gridTotal;\n\nlet output2 = null;\n\nif (\n    Array.isArray(gridEntry) &&\n    gridEntry.length >= 2 &&\n    now - gridEntry[1] <= MAX_AGE &&\n    Number.isFinite(Number(gridEntry[0]))\n) {\n    output2 = {\n        payload: {\n            \"/Temperature\": Number(gridEntry[0]),\n            \"/TemperatureType\": 2\n        }\n    };\n}\n\n// --------------------------------------------------\n// TWEE UITGANGEN\n// --------------------------------------------------\n\nreturn [\n    output1,\n    output2\n];\n",
-        "outputs": 2,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 2070,
-        "y": 40,
-        "wires": [
-            [
-                "c9fefa6d7229de3b"
-            ],
-            [
-                "3d73c0b5426fcfb8"
-            ]
         ]
     },
     {
@@ -177,42 +212,173 @@
         "temp_battery_voltage": 3.3,
         "start_disconnected": false,
         "x": 2410,
-        "y": 100,
+        "y": 120,
         "wires": [
             []
         ]
     },
     {
-        "id": "830218b07d25f9f4",
-        "type": "inject",
+        "id": "75b69ae97a3f63e9",
+        "type": "victron-virtual",
         "z": "8541e47c1dd18b02",
-        "name": "",
-        "props": [
-            {
-                "p": "payload"
-            },
-            {
-                "p": "topic",
-                "vt": "str"
-            }
-        ],
-        "repeat": "1",
-        "crontab": "",
-        "once": true,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "",
-        "payloadType": "date",
-        "x": 1710,
-        "y": 40,
+        "name": "Tibber Ask",
+        "outputs": 1,
+        "device": "temperature",
+        "default_values": true,
+        "acload_position": 0,
+        "acload_nrofphases": 1,
+        "acload_phasesetting": 1,
+        "acload_auto_energy": true,
+        "enable_s2support": false,
+        "s2_measurement_type": "L1",
+        "heatpump_position": 0,
+        "heatpump_nrofphases": 1,
+        "heatpump_phasesetting": 1,
+        "heatpump_auto_energy": true,
+        "evcs_position": 0,
+        "evcs_nrofphases": 1,
+        "evcs_phasesetting": 1,
+        "battery_capacity": 25,
+        "include_battery_temperature": false,
+        "battery_voltage_preset": "24",
+        "battery_voltage_custom": 24,
+        "generator_type": "ac",
+        "generator_nrofphases": 1,
+        "include_engine_hours": false,
+        "include_starter_voltage": false,
+        "include_history_energy": false,
+        "generator_grid_meter_only": false,
+        "grid_nrofphases": 1,
+        "energymeter_role": "",
+        "energymeter_position": 0,
+        "energymeter_nrofphases": 1,
+        "energymeter_phasesetting": 1,
+        "include_motor_temp": false,
+        "include_controller_temp": false,
+        "include_coolant_temp": false,
+        "include_motor_rpm": true,
+        "include_motor_direction": true,
+        "position": 0,
+        "pvinverter_nrofphases": 1,
+        "pvinverter_auto_energy": true,
+        "switch_1_type": 1,
+        "switch_1_min": 0,
+        "switch_1_max": "",
+        "switch_1_initial": 0,
+        "switch_1_label": "",
+        "switch_1_unit": "",
+        "switch_1_step": 1,
+        "switch_1_customname": "",
+        "switch_1_group": "",
+        "switch_1_include_measurement": false,
+        "switch_1_rgb_color_wheel": false,
+        "switch_1_cct_wheel": false,
+        "switch_1_rgb_white_dimmer": false,
+        "switch_1_passthrough_mode": "auto_only",
+        "fluid_type": 0,
+        "include_tank_battery": false,
+        "include_tank_temperature": false,
+        "tank_battery_voltage": 3.3,
+        "tank_capacity": "13500",
+        "auto_aggregate": false,
+        "pulsemeter_multiplier": 0.001,
+        "ev_vin": "",
+        "ev_battery_capacity": "",
+        "ev_evcs_device_instance": "",
+        "temperature_type": 2,
+        "include_humidity": false,
+        "include_pressure": false,
+        "include_temp_battery": false,
+        "temp_battery_voltage": 3.3,
+        "start_disconnected": false,
+        "x": 2410,
+        "y": 180,
         "wires": [
-            [
-                "ce5ad5440de87441"
-            ]
+            []
         ]
     },
     {
-        "id": "75dcbc5a1f9690e1",
+        "id": "399a89656e6ba400",
+        "type": "victron-virtual",
+        "z": "8541e47c1dd18b02",
+        "name": "Battery power",
+        "outputs": 1,
+        "device": "temperature",
+        "default_values": true,
+        "acload_position": 0,
+        "acload_nrofphases": 1,
+        "acload_phasesetting": 1,
+        "acload_auto_energy": true,
+        "enable_s2support": false,
+        "s2_measurement_type": "L1",
+        "heatpump_position": 0,
+        "heatpump_nrofphases": 1,
+        "heatpump_phasesetting": 1,
+        "heatpump_auto_energy": true,
+        "evcs_position": 0,
+        "evcs_nrofphases": 1,
+        "evcs_phasesetting": 1,
+        "battery_capacity": 25,
+        "include_battery_temperature": false,
+        "battery_voltage_preset": "24",
+        "battery_voltage_custom": 24,
+        "generator_type": "ac",
+        "generator_nrofphases": 1,
+        "include_engine_hours": false,
+        "include_starter_voltage": false,
+        "include_history_energy": false,
+        "generator_grid_meter_only": false,
+        "grid_nrofphases": 1,
+        "energymeter_role": "",
+        "energymeter_position": 0,
+        "energymeter_nrofphases": 1,
+        "energymeter_phasesetting": 1,
+        "include_motor_temp": false,
+        "include_controller_temp": false,
+        "include_coolant_temp": false,
+        "include_motor_rpm": true,
+        "include_motor_direction": true,
+        "position": 0,
+        "pvinverter_nrofphases": 1,
+        "pvinverter_auto_energy": true,
+        "switch_1_type": 1,
+        "switch_1_min": 0,
+        "switch_1_max": "",
+        "switch_1_initial": 0,
+        "switch_1_label": "",
+        "switch_1_unit": "",
+        "switch_1_step": 1,
+        "switch_1_customname": "",
+        "switch_1_group": "",
+        "switch_1_include_measurement": false,
+        "switch_1_rgb_color_wheel": false,
+        "switch_1_cct_wheel": false,
+        "switch_1_rgb_white_dimmer": false,
+        "switch_1_passthrough_mode": "auto_only",
+        "fluid_type": 0,
+        "include_tank_battery": false,
+        "include_tank_temperature": false,
+        "tank_battery_voltage": 3.3,
+        "tank_capacity": "13500",
+        "auto_aggregate": false,
+        "pulsemeter_multiplier": 0.001,
+        "ev_vin": "",
+        "ev_battery_capacity": "",
+        "ev_evcs_device_instance": "",
+        "temperature_type": 2,
+        "include_humidity": false,
+        "include_pressure": false,
+        "include_temp_battery": false,
+        "temp_battery_voltage": 3.3,
+        "start_disconnected": false,
+        "x": 2420,
+        "y": 220,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "677cc9a37837bea6",
         "type": "global-config",
         "env": [],
         "modules": {
