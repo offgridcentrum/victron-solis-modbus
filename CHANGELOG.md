@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
 
 ## [Unreleased]
 
+## [V3.5] - 2026-12-22
+
+### Added
+
+- **Integrated VRM virtual power sensors**
+  - Moved the four Generic Temperature Sensor devices for Grid Setpoint Override, Grid Power, Tibber Ask and Battery Power into the main Node-RED flow.
+  - The separate `VirtualTempSensors.json` import is no longer required in V3.5.
+- **Missing-measurement timeout**
+  - Added a 60-second timeout for missing required household-load or battery-feedback measurements.
+  - The controller holds the last normal grid setpoint during the timeout; after expiry it clears the Victron grid-setpoint override and resets PI state.
+- **Phase-aware household-load validation**
+  - Single-phase systems require fresh L1 consumption data.
+  - Three-phase systems require fresh L1, L2 and L3 consumption data.
+- **PV availability status**
+  - PV is now optional for ESS control. If no PV source is fresh, the controller uses 0 W and exposes `pvAvailable = false`; missing PV alone does not start the missing-data timeout.
+
+### Changed
+
+- **Faster, RatedPower-scaled ramp**
+  - Changed `MAX_STEP` to approximately RatedPower / 10 per second, with a 100 W minimum.
+  - The ramp now starts from current net household demand (`home load − PV`) instead of starting from zero when no previous ramp value exists.
+- **PI integral gain**
+  - Increased `KI` from `0.015` to `0.030`.
+- **Grid meter input**
+  - Changed the supplied grid-power input service from `com.victronenergy.grid/0` to `com.victronenergy.grid/30` (EM540 Grid). Adapt the service instance if the target installation uses another meter.
+- **Dashboard dependency**
+  - Updated the FlowFuse Dashboard package in the exported flow from `1.30.2` to `1.32.0`.
+- **Controller measurement and setpoint handling**
+  - Kept the proportional zero-setpoint deadband (13,500 W RatedPower = 200 W).
+  - Removed the V3.4 directional ASK-based grid-setpoint boundary from the V3.5 control function.
+
+### Known integration issue
+
+- The integrated Grid Setpoint virtual sensor currently reads `solis_pi.out`, while the V3.5 controller stores `rampOut` and does not write an `out` property. The Grid Setpoint sensor therefore needs its source reference aligned with the current controller status before its reading can be relied upon.
+
 ## [V3.4] - 2026-12-21
 
 ### Added
@@ -154,7 +189,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - Added a dashboard for PV, grid, battery and household measurements, including battery SOC/SOH and stale-data indication.
   - Added Modbus request logging; write attempts were rejected because the initial proxy was read-only.
 
-[Unreleased]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.4...HEAD
+[Unreleased]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.5...HEAD
+[V3.5]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.4...V3.5
 [V3.4]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.3...V3.4
 [V3.3]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.2...V3.3
 [V3.2]: https://github.com/pieterjanvz/victron-solis-modbus/compare/V3.1...V3.2
