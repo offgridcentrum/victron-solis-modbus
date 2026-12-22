@@ -860,6 +860,16 @@ The current flow controls the ESS through the temporary Hub4 override at `/Overr
 
 A previous flow may also have left a Hub4 override active. V3.5 retains a reset Inject node that sends JSON `null` to the grid-setpoint, maximum-charge-power and maximum-discharge-power override paths to release those overrides when required. The V3.5 controller also clears the grid-setpoint override after its 60-second timeout for missing required household-load or battery-feedback data. The V3.4 directional ASK-based grid-setpoint boundary is no longer part of the V3.5 controller.
 
+### Recovery procedure
+
+If the system does not respond correctly to the controller, or ESS behaviour remains abnormal:
+
+1. Open **VRM** and set **Modbus ESS Control** to **OFF**.
+2. Restart the **Cerbo GX**.
+3. Allow the Cerbo GX and Node-RED flow to restart completely.
+4. Once the system is running normally again, set **Modbus ESS Control** back to **ON**.
+
+This procedure releases any potentially stuck Modbus ESS control state and allows the V3.5 controller to initialise again from a clean start.
 ## License
 
 This project is released under the MIT License.
