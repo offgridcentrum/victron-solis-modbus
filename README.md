@@ -661,6 +661,8 @@ The Remote Dispatch failsafe timer is maintained by the Modbus server. When it e
 
 The controller compares the requested battery power with measured Victron battery power. Positive battery power means charging; negative battery power means discharging. The error is the requested battery power minus measured battery power, with both values converted to AC using the configured 90% efficiency estimate. A 25 W deadband suppresses small errors. The proportional gain is `KP = 0.50` and the integral gain is `KI = 0.010`. The integral gain was reduced from `0.030` because Victron's physical response can lag behind the controller's setpoint changes, while Tibber may issue a new request after 10 seconds. Slower integral accumulation reduces the risk that the PI controller keeps increasing its correction before the previous setpoint has taken effect. Anti-windup limits integral accumulation when the correction or an active charging/grid limit saturates. A new Tibber target resets the integrator while retaining the current ramp position.
 
+The PI correction limit is scaled from RatedPower: `MAX_PI = round(10,000 × RatedPower / 60,000)`. The dashboard's **MAX Correction** field displays this limit in watts; for example, 13,500 W RatedPower gives 2,250 W, while 48,900 W gives 8,150 W. This is a controller correction limit, not the net-connection import/export limit.
+
 The PI function is triggered every second. Source measurements are considered fresh for up to 30 seconds. PV is optional: if no PV source is fresh, the controller uses `0 W` and sets `pvAvailable` to `false`; missing PV does not start the missing-data timeout. Household load is mandatory and phase-aware: single-phase operation requires fresh L1 data, while three-phase operation requires fresh L1, L2 and L3 data. Battery DC feedback is also mandatory for PI calculation. If household-load or battery-feedback data is missing, the controller holds the last normal grid setpoint for up to 60 seconds. Once the timeout expires, it clears the grid-setpoint override and resets PI state. When valid required data returns, the missing-data timer is reset.
 
 ### Remote Dispatch register 44108 and DisableCharge
@@ -740,7 +742,7 @@ The proxy implements the following selected Solis-compatible holding registers. 
 | 33029–33030 | Lifetime PV energy | Not populated by the V3.5 register-map function; reads as 0 |
 | 33035 | Daily PV energy | Not available; returns 0 |
 | 33057–33058 | Total PV input power | Not populated by the V3.5 register-map function; reads as 0 |
-| 33067 | Rated apparent power | Read from VE.Bus `/Ac/Out/NominalInverterPower`; value in 10 VA units (W ÷ 10), e.g. 12,000 W = 1,200 |
+| 33067 | Rated apparent power | Read from VE.Bus `/Ac/Out/NominalInverterPower`; value in 10 W steps (W ÷ 10), e.g. 48,900 W = 4,890 |
 | 33069 | HMI firmware subversion | Emulated |
 | 33121 | Battery operating status | Flow-provided status |
 | 33135 | Battery charge/discharge direction | `0` = charging; `1` = discharging |
