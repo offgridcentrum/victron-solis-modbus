@@ -108,10 +108,10 @@ The exported flow currently uses the following input services and paths. Device 
 
 | Measurement | Service | D-Bus path |
 |---|---|---|
-| Grid power | `com.victronenergy.grid/30` (EM540 Grid) | `/Ac/Power` |
-| AC PV 1 / 2 power | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Power` |
+| Grid power | `com.victronenergy.grid/0` (grid meter; instance may differ per installation) | `/Ac/Power` |
+| AC PV 1 / 2 power | `com.victronenergy.pvinverter/20` and `/21` | `/Ac/Power` |
 | DC PV 1 / 2 power | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/Power` |
-| AC PV lifetime energy | `com.victronenergy.pvinverter/40` and `/21` | `/Ac/Energy/Forward` |
+| AC PV lifetime energy | `com.victronenergy.pvinverter/20` and `/21` | `/Ac/Energy/Forward` |
 | DC PV lifetime energy | `com.victronenergy.solarcharger/277` and `/278` | `/Yield/System` |
 | Battery SOC | `com.victronenergy.system` | `/Dc/Battery/Soc` |
 | Battery DC power | `com.victronenergy.battery/512` | `/Dc/0/Power` |
@@ -127,7 +127,7 @@ The exported flow currently uses the following input services and paths. Device 
 | AC export current limit (Peak Shaving) | `com.victronenergy.settings` | `/Settings/CGwacs/AcExportLimit` |
 | MultiPlus GridLimit (AC input current limit) | `com.victronenergy.vebus/276` | `/Ac/In/1/CurrentLimit` |
 
-The service instance numbers shown above are examples from the exported flow, not universal identifiers. In V3.5 the grid-power input is configured for `com.victronenergy.grid/30` (EM540 Grid); installations using another grid meter must select the correct service instance. The Modbus register map combines whichever PV sources are fresh. The ESS controller treats PV as optional and uses `0 W` when none are fresh. For the controller's household-load calculation, a single-phase system requires fresh L1 data, while a three-phase system requires fresh L1, L2 and L3 data.
+The service instance numbers shown above are examples from the exported flow, not universal identifiers. In V3.5 the grid-power input is configured for `com.victronenergy.grid/0` (grid meter; instance may differ per installation); installations using another grid meter must select the correct service instance. The Modbus register map combines whichever PV sources are fresh. The ESS controller treats PV as optional and uses `0 W` when none are fresh. For the controller's household-load calculation, a single-phase system requires fresh L1 data, while a three-phase system requires fresh L1, L2 and L3 data.
 
 ## Port 502 access
 
@@ -484,7 +484,7 @@ The Tibber-regeling panel displays the internal state saved by the Tibber Batter
 
 The calculated grid setpoint is the value produced by the control calculation. The offered grid setpoint is the value most recently offered by the Function node to the Victron output node. It is not an acknowledgement that Victron accepted or applied the value. Actual grid power remains visible separately in the live telemetry tiles.
 
-If PV or home-load measurements are missing or stale, the panel reports Wacht op meetgegevens; the controller does not issue a new grid-setpoint message for that cycle.
+If required household-load or battery-feedback measurements are missing or stale, the panel reports Wacht op meetgegevens; PV is optional and its absence alone does not block a new grid-setpoint calculation.
 
 ### Inverter configuration
 
@@ -580,7 +580,7 @@ The inverter phase type is detected from the Victron VE.Bus service; it is not s
 
 The phase count is read from com.victronenergy.vebus/276. The Cache function maps one phase to 2030 and three phases to 2050. If the phase type is missing or unrecognized, the ESS controller defaults to three phases; check the input service and path if the dashboard or Modbus model does not match the installation.
 
-RatedPower is read from com.victronenergy.vebus/276, path /Ac/Out/NominalInverterPower. The Cache function stores the value in solis_rated_power in 10 W units; the Tibber controller converts it back to watts. This value drives the virtual Solis rated-power register and the automatic scaling of the PI controller limits.
+RatedPower is read from com.victronenergy.vebus/276, path /Ac/Out/NominalInverterPower. The Cache function stores the incoming value in solis_rated_power as watts, without dividing it by 10. The Tibber Battery Control function also uses this raw watt value for its RatedPower-based limits and scaling. Only the Modbus representation is scaled: register 33067 is written as ratedPower / 10, giving one register count per 10 W. Register 33067 is not capped by the Peak Shaving or MultiPlus GridLimit values; those limits are applied separately by the real-time ESS controller to the grid setpoint.
 
 The virtual inverter model code is exposed through Modbus register 35000.
 
@@ -737,9 +737,9 @@ The proxy implements the following selected Solis-compatible holding registers. 
 | 33003 | Protocol version | Emulated |
 | 33004–33019 | Emulated serial number | ASCII bytes; normally derived from the Cerbo GX `eth0` MAC address (`S2WLST` + MAC without separators). Uses `S2WLSTFAKE001` if no MAC-derived serial is available |
 | 33021 | DSP firmware subversion | Emulated |
-| 33029–33030 | Lifetime PV energy | Unsigned 32-bit value, high word first |
+| 33029–33030 | Lifetime PV energy | Not populated by the V3.5 register-map function; reads as 0 |
 | 33035 | Daily PV energy | Not available; returns 0 |
-| 33057–33058 | Total PV input power | Unsigned 32-bit watts, high word first |
+| 33057–33058 | Total PV input power | Not populated by the V3.5 register-map function; reads as 0 |
 | 33067 | Rated apparent power | Read from VE.Bus `/Ac/Out/NominalInverterPower`; value in 10 VA units (W ÷ 10), e.g. 12,000 W = 1,200 |
 | 33069 | HMI firmware subversion | Emulated |
 | 33121 | Battery operating status | Flow-provided status |
