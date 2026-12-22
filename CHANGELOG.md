@@ -37,9 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
   - Kept the proportional zero-setpoint deadband (13,500 W RatedPower = 200 W).
   - Removed the V3.4 directional ASK-based grid-setpoint boundary from the V3.5 control function.
 
-### Known integration issue
-
-- The integrated Grid Setpoint virtual sensor currently reads `solis_pi.out`, while the V3.5 controller stores `rampOut` and does not write an `out` property. The Grid Setpoint sensor therefore needs its source reference aligned with the current controller status before its reading can be relied upon.
+- **Fixed Grid Setpoint virtual sensor source**
+  - The sensor now reads `solis_control_view.gridSetpoint` instead of the obsolete `solis_pi.out` property.
+  - It uses the calculated setpoint rather than `outputSetpoint`, avoiding the temporary `-1 W` heartbeat pulse.
+  - When control is inactive, the source value is `null`; the sensor helper displays missing values as `0 W`.
 
 ## [V3.4] - 2026-12-21
 
