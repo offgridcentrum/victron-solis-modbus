@@ -10,6 +10,11 @@
         "type": "str"
       },
       {
+        "name": "LOW_POWER_TRIAL",
+        "value": "0",
+        "type": "str"
+      },
+      {
         "name": "SOLIS_SERIAL",
         "value": "S2WLSTFAKE001",
         "type": "str"
@@ -125,10 +130,10 @@
   {
     "type": "function",
     "name": "Tibber / Dynamic ESS",
-    "func": "// Node-RED function. Output 1 DESS mode, 2 transient setpoint, 3 dashboard.\nconst now = Date.now();\nconst raw = flow.get('solis_raw') || {};\nconst fresh = key => {\n    const a = raw[key];\n    return a && now >= a[1] && now - a[1] < 15000 ? a[0] : null;\n};\nconst mode = fresh('mode'), reported = fresh('active');\nconst rs = env.get('PROFILE') === 'RS';\n// On Multi RS, Active can be null when DESS has released charge control.\nconst acquired = fresh('acquired');\nconst released = rs && mode === 0 && acquired === 0 && (reported === null || reported === 0);\nconst active = released ? 0 : reported;\nconst s = context.get('owner') || {stage:'off'};\nconst v = flow.get('solis_virtual_registers') || {};\nconst times = flow.get('dispatchTimes') || {};\nconst valid = [44100,44105,44106,44107,44108].every(a =>\n    times[a] > 0 && now >= times[a] && now - times[a] < 300000);\nconst request = ((v[44106] << 16) | v[44107]) * 10;\nconst chargeMode = (v[44108] >> 4) & 3;\nconst dispatch = valid && v[44100] === 1 && v[44105] === 2 &&\n    chargeMode !== 3 && flow.get('solis_dispatch_expires') > now;\nconst grid = fresh('gridTotal'), bat = fresh('batteryW'), soc = fresh('batterySoc');\nconst volt = fresh('batteryV'), min = fresh('MinSOC');\nconst maxW = Number(env.get('MAX_BATTERY_W'));\nconst importW = Number(env.get('MAX_IMPORT_W')), exportW = Number(env.get('MAX_EXPORT_W'));\nconst rated = fresh('RatedPower'), ccl = fresh('ccl'), dcl = fresh('dcl');\nconst withinLimits = request === 0 || (request > 0 ? soc < 100 && ccl > 0 : soc > min && dcl > 0);\nconst ready = withinLimits && Boolean(env.get('BRIDGE_IP')) && maxW > 0 && importW > 0 && exportW >= 0 &&\n    [maxW,importW,exportW].every(Number.isFinite) && maxW <= rated &&\n    [1,3].includes(fresh('phase')) && fresh('source') === 1 &&\n    [grid,bat,soc,volt,min,ccl,dcl,mode,active].every(Number.isFinite) &&\n    min >= 0 && min < 100 && soc >= 0 && soc <= 100 && volt > 0 &&\n    ccl >= 0 && dcl >= 0 && (!rs || (fresh('rsMode') === 1 && [0,1].includes(acquired))) &&\n    [0,1].includes(mode) && [0,1].includes(active);\nlet dess = null, sp = null;\nconst stop = reason => {\n    if (s.stage === 'running' && (!rs || released))\n        sp = {payload:rs ? 0 : null};\n    if (s.restore && mode === 0) dess = {payload:1};\n    // If the mode signal alone is stale, wait for a fresh read before restoring.\n    if (s.restore && mode === null) s.pendingRestore = now + 60000;\n    s.stage = 'off';\n    s.restore = false;\n    s.reason = reason;\n};\nif (s.pendingRestore && (mode !== null || now >= s.pendingRestore)) {\n    if (mode === 0 && now < s.pendingRestore) dess = {payload:1};\n    delete s.pendingRestore;\n}\nif (msg.topic === 'select' && msg.payload === false) stop('Uitgeschakeld');\nelse if (s.stage !== 'off' && (!ready || !dispatch)) stop('Opdracht of meting verlopen');\nelse if (s.stage === 'running' && (mode !== 0 || active !== 0 || (rs && !released))) stop('Dynamic ESS heeft voorrang');\nelse if (s.stage === 'off' && msg.topic === 'select' && msg.payload === true) {\n    if (dess || !ready || !dispatch || mode !== active) s.reason = 'Controleer limieten, metingen en Bridge';\n    else {\n        s.stage = 'waiting';\n        s.since = now;\n        s.restore = mode === 1;\n        s.reason = 'Wachten op bevestiging';\n        if (s.restore) dess = {payload:0};\n    }\n}\nif (s.stage === 'waiting') {\n    if (now - s.since > 20000) stop('Geen bevestiging van Dynamic ESS');\n    else if (mode === 0 && active === 0 && raw.mode[1] > s.since && (rs ? released && raw.acquired[1] > s.since : raw.active[1] > s.since)) {\n        s.stage = 'running';\n        s.reason = 'Tibber geselecteerd';\n        s.last = rs ? 0 : grid;\n    }\n}\nif (s.stage === 'running') {\n    const limit = request > 0 ? ccl * volt : dcl * volt;\n    const target = Math.sign(request) * Math.min(Math.abs(request),maxW,limit);\n    const base = grid - bat;\n    const ceiling = chargeMode === 1 ? importW : Math.min(importW,Math.max(0,base));\n    // RS AcPowerSetpoint is the inverter AC input, not the site's grid target.\n    const goal = rs ? target : base + target;\n    const next = Math.max(s.last - 200,Math.min(s.last + 200,goal));\n    const lower = rs ? Math.max(-exportW-base, Math.min(0,target))\n        : Math.max(-exportW,base - (soc <= min ? 0 : Math.min(maxW,dcl*volt)));\n    const upper = rs ? Math.min(ceiling-base, Math.max(0,target))\n        : Math.min(ceiling,base + (soc >= 100 ? 0 : Math.min(maxW,ccl*volt)));\n    if (lower > upper || (target < 0 && soc <= min) || (target > 0 && soc >= 100) ||\n        (request !== 0 && limit === 0)) stop('Accu- of netlimiet');\n    else {\n        const bounded = Math.max(lower,Math.min(upper,next));\n        s.last = rs ? Math.trunc(bounded) : Math.round(bounded);\n        sp = {payload:s.last};\n    }\n}\ncontext.set('owner',s);\nreturn [dess,sp,{payload:{stage:s.stage,reason:s.reason || 'Alleen uitlezen',mode,active,\n    volt,cap:fresh('batteryCap'),pv:flow.get('solis_view')?.pv,load:flow.get('solis_view')?.load,\n    ready,request:dispatch ? request : null,grid,bat,soc,setpoint:s.stage==='running'?s.last:null}}];\n",
-    "outputs": 3,
+    "func": "// Node-RED function. Output 1 DESS mode, 2 transient setpoint, 3 dashboard.\nconst now = Date.now();\nconst raw = flow.get('solis_raw') || {};\nconst fresh = key => {\n    const a = raw[key];\n    return a && now >= a[1] && now - a[1] < 15000 ? a[0] : null;\n};\nconst mode = fresh('mode'), reported = fresh('active');\nconst rs = env.get('PROFILE') === 'RS';\n// On Multi RS, Active can be null when DESS has released charge control.\nconst acquired = fresh('acquired');\nconst released = rs && mode === 0 && acquired === 0 && (reported === null || reported === 0);\nconst active = released ? 0 : reported;\nconst s = context.get('owner') || {stage:'off'};\nconst v = flow.get('solis_virtual_registers') || {};\nconst times = flow.get('dispatchTimes') || {};\nconst valid = [44100,44105,44106,44107,44108].every(a =>\n    times[a] > 0 && now >= times[a] && now - times[a] < 300000);\nconst request = ((v[44106] << 16) | v[44107]) * 10;\nconst chargeMode = (v[44108] >> 4) & 3;\nconst dispatch = valid && v[44100] === 1 && v[44105] === 2 &&\n    chargeMode !== 3 && flow.get('solis_dispatch_expires') > now;\nconst grid = fresh('gridTotal'), bat = fresh('batteryW'), soc = fresh('batterySoc');\nconst volt = fresh('batteryV'), min = fresh('MinSOC');\nconst maxW = Number(env.get('MAX_BATTERY_W'));\nconst importW = Number(env.get('MAX_IMPORT_W')), exportW = Number(env.get('MAX_EXPORT_W'));\nconst rated = fresh('RatedPower'), ccl = fresh('ccl'), dcl = fresh('dcl');\nconst withinLimits = request === 0 || (request > 0 ? soc < 100 && ccl > 0 : soc > min && dcl > 0);\nconst ready = withinLimits && Boolean(env.get('BRIDGE_IP')) && maxW > 0 && importW > 0 && exportW >= 0 &&\n    [maxW,importW,exportW].every(Number.isFinite) && maxW <= rated &&\n    [1,3].includes(fresh('phase')) && fresh('source') === 1 &&\n    [grid,bat,soc,volt,min,ccl,dcl,mode,active].every(Number.isFinite) &&\n    min >= 0 && min < 100 && soc >= 0 && soc <= 100 && volt > 0 &&\n    ccl >= 0 && dcl >= 0 && (!rs || (fresh('rsMode') === 1 && [0,1].includes(acquired))) &&\n    [0,1].includes(mode) && [0,1].includes(active);\nlet dess = null, sp = null;\nconst stop = reason => {\n    if (s.stage === 'running' && (!rs || released))\n        sp = {payload:rs ? 0 : null};\n    if (s.restore && (mode === 0 || (s.stage==='waiting' && mode===1))) dess = {payload:1};\n    // If the mode signal alone is stale, wait for a fresh read before restoring.\n    if (s.restore && mode === null) s.pendingRestore = now + 60000;\n    s.stage = 'off';\n    s.restore = false;\n    s.reason = reason;\n};\nif (s.pendingRestore && (mode !== null || now >= s.pendingRestore)) {\n    if (mode === 0 && now < s.pendingRestore) dess = {payload:1};\n    delete s.pendingRestore;\n}\nconst choices = ['dess','hybrid','tibber'];\ns.choice ||= 'dess';\nconst selected = msg.topic==='policy' && choices.includes(msg.payload) ? msg.payload :\n    msg.topic==='select' && typeof msg.payload==='boolean' ? (msg.payload?'tibber':'dess') : null;\nconst configured = !!env.get('BRIDGE_IP') && maxW>0 && importW>0 && exportW>=0;\nconst busy = () => s.stage==='running' || s.stage==='waiting';\nconst local = env.get('LOW_POWER_TRIAL')==='1';\nconst safeStart = !local || (Math.abs(bat)<75 && grid>200 && grid<1850 && fresh('pvDC1')===0);\nconst before = s.choice;\nconst intent = selected && (!msg.consoleInput || (now-context.get('boot')>15000 && selected!==s.choice));\nif (intent && selected==='dess') {\n    if (busy()) stop('Dynamic ESS geselecteerd');\n    if (mode===0 && configured) dess={payload:1};\n    s.choice='dess';\n    s.reason='Alleen Dynamic ESS';\n} else if (intent && configured) {\n    s.choice=selected;\n    s.after=0;\n}\nconst wanted = dispatch && (s.choice==='tibber' || (s.choice==='hybrid' && request!==0));\nif (busy() && s.stage==='running' && (mode!==0 || active!==0 || (rs && !released))) {\n    stop('Dynamic ESS heeft voorrang');\n    s.choice='dess';\n}\nif (busy() && (!ready || !wanted)) {\n    stop(!ready?'Meting of accugrens':'Terug naar Dynamic ESS');\n    s.after=now;\n    if (s.choice==='tibber' || !ready) s.choice='dess';\n}\nif (s.stage==='running') {\n    const sign=Math.sign(request);\n    if(s.direction!==sign || Math.abs(request)<100 || sign*bat>=25) {\n        s.direction=sign; s.directionAt=now;\n    }\n    if ((local && (Math.abs(bat)>300 || grid>2000 || fresh('pvDC1')!==0)) ||\n        (now-s.directionAt>=300000 && Math.abs(request)>=100 && sign*bat<25)) {\n        stop('Terug naar Dynamic ESS · controleer accuvermogen');\n        s.choice='dess';\n    }\n}\nif (!busy() && s.choice!=='dess') {\n    s.reason=s.choice==='hybrid'?'Hybride · wacht op laad- of ontlaadopdracht':'Tibber · wacht op geldige opdracht';\n    const newRequest = !s.after || [44100,44105,44106,44107,44108].every(a=>times[a]>s.after);\n    if (wanted && ready && safeStart && !dess && newRequest && mode===active &&\n        (!rs || (mode===1 ? acquired===1 : released))) {\n        s.stage='waiting';\n        s.since=now;\n        s.restore=mode===1;\n        s.reason='Wachten op vrijgave Dynamic ESS';\n        if(s.restore) dess={payload:0};\n    } else if (wanted && (!ready || !safeStart)) s.reason='Geen overname · controleer metingen en limieten';\n}\nif (s.stage === 'waiting') {\n    if (now - s.since > 20000) {stop('Geen bevestiging van Dynamic ESS');s.choice='dess';}\n    else if (mode === 0 && active === 0 && raw.mode[1] > s.since && (rs ? released && raw.acquired[1] > s.since : raw.active[1] > s.since)) {\n        s.stage = 'running'; s.direction=Math.sign(request);s.directionAt=now;\n        s.reason = 'Tibber geselecteerd';\n        s.last = rs ? 0 : grid;\n    }\n}\nif (s.stage === 'running') {\n    const limit = request > 0 ? ccl * volt : dcl * volt;\n    const target = Math.sign(request) * Math.min(Math.abs(request),maxW,limit);\n    const base = grid - bat;\n    const ceiling = chargeMode === 1 ? importW : Math.min(importW,Math.max(0,base));\n    // RS AcPowerSetpoint is the inverter AC input, not the site's grid target.\n    const goal = rs ? target : base + target;\n    const next = Math.max(s.last - 200,Math.min(s.last + 200,goal));\n    const lower = rs ? Math.max(-exportW-base, Math.min(0,target))\n        : Math.max(-exportW,base - (soc <= min ? 0 : Math.min(maxW,dcl*volt)));\n    const upper = rs ? Math.min(ceiling-base, Math.max(0,target))\n        : Math.min(ceiling,base + (soc >= 100 ? 0 : Math.min(maxW,ccl*volt)));\n    if (lower > upper || (target < 0 && soc <= min) || (target > 0 && soc >= 100) ||\n        (request !== 0 && limit === 0)) {stop('Accu- of netlimiet');s.choice='dess';}\n    else {\n        const bounded = Math.max(lower,Math.min(upper,next));\n        s.last = rs ? Math.trunc(bounded) : Math.round(bounded);\n        sp = {payload:s.last};\n    }\n}\nconst sync = now-(s.synced||0)>10000 || before!==s.choice || msg.consoleInput || intent;\nif(sync) s.synced=now;\nconst lights=choices.map(key=>sync?{payload:{'SwitchableOutput/output_1/State':Number(key===s.choice)}}:null);\ncontext.set('owner',s);\nreturn [dess,sp,{payload:{choice:s.choice,configured,stage:s.stage,reason:s.reason || 'Alleen uitlezen',mode,active,\n    volt,cap:fresh('batteryCap'),pv:flow.get('solis_view')?.pv,load:flow.get('solis_view')?.load,\n    ready,request:dispatch ? request : null,grid,bat,soc,setpoint:s.stage==='running'?s.last:null}},...lights];\n",
+    "outputs": 6,
     "libs": [],
-    "initialize": "context.set('owner',{stage:'off'});",
+    "initialize": "context.set('boot',Date.now());context.set('owner',{stage:'off',choice:'dess'});",
     "id": "solis_MultiPlus_owner",
     "z": "solis_MultiPlus_tab",
     "x": 430,
@@ -142,6 +147,141 @@
       ],
       [
         "solis_MultiPlus_panel"
+      ],
+      [
+        "solis_MultiPlus_sw_dess"
+      ],
+      [
+        "solis_MultiPlus_sw_hybrid"
+      ],
+      [
+        "solis_MultiPlus_sw_tibber"
+      ]
+    ]
+  },
+  {
+    "type": "victron-virtual-switch",
+    "name": "Alleen Dynamic ESS",
+    "outputs": 2,
+    "switch_1_type": "1",
+    "switch_1_initial": 0,
+    "switch_1_label": "",
+    "switch_1_customname": "Alleen Dynamic ESS",
+    "switch_1_group": "Accuregeling",
+    "switch_1_include_measurement": false,
+    "switch_1_rgb_color_wheel": false,
+    "switch_1_cct_wheel": false,
+    "switch_1_rgb_white_dimmer": false,
+    "switch_1_show_ui_input": 1,
+    "switch_1_passthrough_mode": "always",
+    "x": 1130,
+    "y": 160,
+    "id": "solis_MultiPlus_sw_dess",
+    "z": "solis_MultiPlus_tab",
+    "wires": [
+      [],
+      [
+        "solis_MultiPlus_choose_dess"
+      ]
+    ]
+  },
+  {
+    "type": "function",
+    "name": "Kies Alleen Dynamic ESS",
+    "outputs": 1,
+    "libs": [],
+    "func": "if (![1,true,'1','on'].includes(msg.payload)) return null; return {topic:'policy',payload:'dess',consoleInput:true};",
+    "id": "solis_MultiPlus_choose_dess",
+    "z": "solis_MultiPlus_tab",
+    "x": 1440,
+    "y": 160,
+    "wires": [
+      [
+        "solis_MultiPlus_owner"
+      ]
+    ]
+  },
+  {
+    "type": "victron-virtual-switch",
+    "name": "Hybride",
+    "outputs": 2,
+    "switch_1_type": "1",
+    "switch_1_initial": 0,
+    "switch_1_label": "",
+    "switch_1_customname": "Hybride",
+    "switch_1_group": "Accuregeling",
+    "switch_1_include_measurement": false,
+    "switch_1_rgb_color_wheel": false,
+    "switch_1_cct_wheel": false,
+    "switch_1_rgb_white_dimmer": false,
+    "switch_1_show_ui_input": 1,
+    "switch_1_passthrough_mode": "always",
+    "x": 1130,
+    "y": 250,
+    "id": "solis_MultiPlus_sw_hybrid",
+    "z": "solis_MultiPlus_tab",
+    "wires": [
+      [],
+      [
+        "solis_MultiPlus_choose_hybrid"
+      ]
+    ]
+  },
+  {
+    "type": "function",
+    "name": "Kies Hybride",
+    "outputs": 1,
+    "libs": [],
+    "func": "if (![1,true,'1','on'].includes(msg.payload)) return null; return {topic:'policy',payload:'hybrid',consoleInput:true};",
+    "id": "solis_MultiPlus_choose_hybrid",
+    "z": "solis_MultiPlus_tab",
+    "x": 1440,
+    "y": 250,
+    "wires": [
+      [
+        "solis_MultiPlus_owner"
+      ]
+    ]
+  },
+  {
+    "type": "victron-virtual-switch",
+    "name": "Alleen Tibber",
+    "outputs": 2,
+    "switch_1_type": "1",
+    "switch_1_initial": 0,
+    "switch_1_label": "",
+    "switch_1_customname": "Alleen Tibber",
+    "switch_1_group": "Accuregeling",
+    "switch_1_include_measurement": false,
+    "switch_1_rgb_color_wheel": false,
+    "switch_1_cct_wheel": false,
+    "switch_1_rgb_white_dimmer": false,
+    "switch_1_show_ui_input": 1,
+    "switch_1_passthrough_mode": "always",
+    "x": 1130,
+    "y": 340,
+    "id": "solis_MultiPlus_sw_tibber",
+    "z": "solis_MultiPlus_tab",
+    "wires": [
+      [],
+      [
+        "solis_MultiPlus_choose_tibber"
+      ]
+    ]
+  },
+  {
+    "type": "function",
+    "name": "Kies Alleen Tibber",
+    "outputs": 1,
+    "libs": [],
+    "func": "if (![1,true,'1','on'].includes(msg.payload)) return null; return {topic:'policy',payload:'tibber',consoleInput:true};",
+    "id": "solis_MultiPlus_choose_tibber",
+    "z": "solis_MultiPlus_tab",
+    "x": 1440,
+    "y": 340,
+    "wires": [
+      [
+        "solis_MultiPlus_owner"
       ]
     ]
   },
@@ -232,10 +372,10 @@
     "name": "Tibber",
     "group": "solis_MultiPlus_group",
     "width": "12",
-    "height": "10",
+    "height": "12",
     "order": 1,
     "templateScope": "local",
-    "format": "<template>\n  <div v-if=\"msg?.payload\" class=\"pa-4\">\n    <h2>{{ msg.payload.reason }}</h2>\n    <p>Dynamic ESS {{ msg.payload.mode == null ? 'onbekend' : msg.payload.mode ? 'aan' : 'uit' }}</p>\n    <v-switch label=\"Tibber laten laden en ontladen\" color=\"primary\"\n      :model-value=\"msg.payload.stage !== 'off'\"\n      :disabled=\"msg.payload.stage === 'off' && (!msg.payload.ready || msg.payload.request == null)\"\n      @update:model-value=\"v => send({topic:'select',payload:v})\" />\n    <p v-if=\"!msg.payload.ready\">Controleer de Bridge, vermogenslimieten en meetpunten.</p>\n    <p v-else-if=\"msg.payload.request == null\">Wachten op een geldige Bridge-opdracht.</p>\n    <table style=\"width:100%;text-align:left\">\n      <tr v-for=\"row in [['Accu','soc','%'],['Accuvermogen','bat','W'],['Spanning','volt','V'],['Capaciteit','cap','Ah'],['PV','pv','W'],['Huis','load','W'],['Net','grid','W'],['Tibber-verzoek','request','W'],['AC-instelling','setpoint','W']]\" :key=\"row[1]\">\n        <th>{{ row[0] }}</th><td>{{ msg.payload[row[1]] ?? '—' }} {{ row[2] }}</td>\n      </tr>\n    </table>\n  </div>\n</template>\n",
+    "format": "<template>\n  <div v-if=\"msg?.payload\" class=\"pa-4\">\n    <h2>Accuregeling</h2>\n    <div class=\"d-flex flex-wrap ga-2 my-3\" role=\"group\" aria-label=\"Kies accuregeling\">\n      <v-btn v-for=\"opt in [['dess','Alleen Dynamic ESS'],['hybrid','Hybride'],['tibber','Alleen Tibber']]\" :key=\"opt[0]\"\n        :color=\"msg.payload.choice===opt[0]?'primary':undefined\"\n        :variant=\"msg.payload.choice===opt[0]?'flat':'outlined'\"\n        :aria-pressed=\"msg.payload.choice===opt[0]\" :disabled=\"opt[0]!=='dess' && !msg.payload.configured\"\n        @click=\"send({topic:'policy',payload:opt[0]})\">{{ opt[1] }}</v-btn>\n    </div>\n    <p aria-live=\"polite\"><b>Actief · {{ msg.payload.stage==='running'?'Tibber':msg.payload.active===1?'Dynamic ESS':msg.payload.stage==='waiting'?'Omschakelen':'Geen bevestiging' }}</b></p>\n    <p>{{ msg.payload.reason }}</p>\n    <p v-if=\"!msg.payload.configured\">Alleen uitlezen. Stel de Bridge en vermogenslimieten in.</p>\n    <p v-else-if=\"msg.payload.choice==='hybrid'\">Bij 0 W of een verlopen opdracht regelt Dynamic ESS.</p>\n    <p v-else-if=\"msg.payload.choice==='tibber'\">Ook 0 W telt mee. Terugval na 5 minuten zonder verse opdracht.</p>\n    <table style=\"width:100%;text-align:left\">\n      <tr v-for=\"row in [['Accu','soc','%'],['Accuvermogen','bat','W'],['Spanning','volt','V'],['Capaciteit','cap','Ah'],['PV','pv','W'],['Huis','load','W'],['Net','grid','W'],['Tibber-verzoek','request','W'],['AC-instelling','setpoint','W']]\" :key=\"row[1]\">\n        <th>{{ row[0] }}</th><td>{{ msg.payload[row[1]] ?? '—' }} {{ row[2] }}</td>\n      </tr>\n    </table>\n  </div>\n</template>\n",
     "storeOutMessages": false,
     "passthru": false,
     "resendOnRefresh": false,
@@ -254,7 +394,7 @@
     "name": "MultiPlus",
     "page": "solis_MultiPlus_page",
     "width": "12",
-    "height": "10",
+    "height": "12",
     "order": 1,
     "showTitle": true,
     "className": "",

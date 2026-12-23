@@ -86,6 +86,44 @@ for(const profile of ['RS','MultiPlus']) {
         assert.equal(confirm()[1].payload,request);
         measure({gridTotal:1450});assert.equal(tick()[1].payload,request);
     });
+    check('hybrid ignores zero, yields and accepts the next fresh request',({dispatch,run,tick,confirm,measure,advance})=>{
+        dispatch(0);
+        const first=run('owner',{topic:'policy',payload:'hybrid'});
+        assert.deepEqual(first.slice(0,2),[null,null]);
+        assert.deepEqual(first.slice(3).map(m=>Object.values(m.payload)[0]),[0,1,0]);
+        dispatch(150);assert.equal(tick()[0].payload,0);confirm();
+        dispatch(0);const back=tick();assert.equal(back[0].payload,1);
+        assert.equal(back[2].payload.choice,'hybrid');
+        measure({mode:1,active:1,acquired:1});advance(1000);dispatch(-150);assert.equal(tick()[0].payload,0);
+    });
+    check('Tibber accepts zero and DESS cancels it',({dispatch,run,confirm})=>{
+        dispatch(0);
+        assert.equal(run('owner',{topic:'policy',payload:'tibber'})[0].payload,0);
+        assert.equal(confirm()[2].payload.stage,'running');
+        const off=run('owner',{topic:'policy',payload:'dess'});
+        assert.equal(off[0].payload,1);
+        assert.deepEqual(off.slice(3).map(m=>Object.values(m.payload)[0]),[1,0,0]);
+    });
+    check('DESS ignores dispatch; startup switch echoes cannot take control',({dispatch,run,tick})=>{
+        dispatch(150);
+        assert.deepEqual(tick().slice(0,2),[null,null]);
+        assert.equal(run('owner',{topic:'policy',payload:'tibber',consoleInput:true})[2].payload.choice,'dess');
+        for(const key of ['dess','hybrid','tibber']) {
+            assert.equal(run('choose_'+key,{payload:0}),null);
+            assert.equal(run('choose_'+key,{payload:1}).payload,key);
+        }
+    });
+    check('no-response timer is five minutes with renewed dispatch',({tick,dispatch,confirm,advance,measure})=>{
+        dispatch(150);tick(true);confirm();
+        for(let i=1;i<=30;i++) {
+            advance(10000);dispatch(150);
+            measure({gridTotal:500,batteryW:0,batterySoc:50,batteryV:51,MinSOC:15,ccl:50,dcl:50,mode:0,active:0,
+              phase:1,RatedPower:4000,source:1,rsMode:1,acquired:0});
+            const out=tick();
+            if(i<30) assert.equal(out[2].payload.stage,'running');
+            else {assert.equal(out[0].payload,1);assert.equal(out[2].payload.choice,'dess');}
+        }
+    });
     check('minimum SOC',({dispatch,tick,confirm,measure})=>{
         dispatch(-500);measure({batterySoc:15});assert.deepEqual(tick(true).slice(0,2),[null,null]);
     });

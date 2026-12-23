@@ -1,14 +1,14 @@
 const fs = require('node:fs');
-const [tcp,reply,,dess,override,group,page,base,theme] = require('./src/templates.json');
+const [tcp,reply,sw,dess,override,group,page,base,theme] = require('./src/templates.json');
 const read = file => fs.readFileSync('src/'+file,'utf8').replace(/\r/g,'');
 for (const profile of ['RS','MultiPlus']) {
     const rs = profile === 'RS';
     const id = key => 'solis_'+profile+'_'+key;
     const flow = [{id:id('tab'),type:'tab',label:'Solis | '+profile,
-        env:Object.entries({PROFILE:profile,SOLIS_SERIAL:'S2WLSTFAKE001',BRIDGE_IP:'',MAX_BATTERY_W:'0',MAX_IMPORT_W:'0',MAX_EXPORT_W:'0'})
+        env:Object.entries({PROFILE:profile,LOW_POWER_TRIAL:'0',SOLIS_SERIAL:'S2WLSTFAKE001',BRIDGE_IP:'',MAX_BATTERY_W:'0',MAX_IMPORT_W:'0',MAX_EXPORT_W:'0'})
             .map(([name,value])=>({name,value,type:'str'}))}];
     function add(key,n,x,y,...links) {
-        flow.push({...n,id:id(key),z:id('tab'),x,y,wires:links.map(link=>link.split(' ').map(id))});
+        flow.push({...n,id:id(key),z:id('tab'),x,y,wires:links.map(link=>link ? link.split(' ').map(id) : [])});
     }
     const fn = (name,file,outputs=1) => ({type:'function',name,func:read(file+'.js'),outputs,libs:[]});
     add('tcp',tcp,150,60,'server');
@@ -17,16 +17,22 @@ for (const profile of ['RS','MultiPlus']) {
     add('reply',reply,750,60);
     add('tick',{type:'inject',props:[{p:'payload'}],repeat:'2',once:true,onceDelay:1,payloadType:'date'},130,160,'map owner');
     add('map',fn('Solis registers','registers',0),420,120);
-    add('owner',{...fn('Tibber / Dynamic ESS','controller',3),initialize:"context.set('owner',{stage:'off'});"},430,200,'dess','setpoint','panel');
+    add('owner',{...fn('Tibber / Dynamic ESS','controller',6),initialize:"context.set('boot',Date.now());context.set('owner',{stage:'off',choice:'dess'});"},430,200,'dess','setpoint','panel','sw_dess','sw_hybrid','sw_tibber');
+    for(const [i,[key,label]] of Object.entries(Object.entries({dess:'Alleen Dynamic ESS',hybrid:'Hybride',tibber:'Alleen Tibber'}))){
+        add('sw_'+key,{...sw,name:label,switch_1_customname:label,switch_1_group:'Accuregeling',
+            switch_1_passthrough_mode:'always'},1130,160+90*i,'','choose_'+key);
+        add('choose_'+key,{type:'function',name:'Kies '+label,outputs:1,libs:[],
+            func:"if (![1,true,'1','on'].includes(msg.payload)) return null; return {topic:'policy',payload:'"+key+"',consoleInput:true};"},1440,160+90*i,'owner');
+    }
     add('dess',{...dess,onlyChanges:false,debounce:0},780,140);
     function bus(service,path) {
         service = 'com.victronenergy.'+service;
         return {service,path,serviceObj:{service,name:service},pathObj:{path,name:path,type:'number'},onlyChanges:false,debounce:0};
     }
     add('setpoint',rs?{...override,...bus('acsystem/0','/Ess/AcPowerSetpoint'),name:'Multi RS | AC setpoint'}:{...override,debounce:0},780,200);
-    add('panel',{type:'ui-template',name:'Tibber',group:id('group'),width:'12',height:'10',order:1,
+    add('panel',{type:'ui-template',name:'Tibber',group:id('group'),width:'12',height:'12',order:1,
         templateScope:'local',format:read('panel.vue'),storeOutMessages:false,passthru:false,resendOnRefresh:false},780,280,'owner');
-    flow.push({...group,id:id('group'),page:id('page'),name:profile,height:'10'},
+    flow.push({...group,id:id('group'),page:id('page'),name:profile,height:'12'},
         {...page,id:id('page'),ui:id('base'),theme:id('theme'),path:'/tibber'},
         {...base,id:id('base'),path:'/solis',name:'Solis'}, {...theme,id:id('theme')});
     add('cache',fn('Victron cache','cache',0),810,650);

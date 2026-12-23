@@ -2,7 +2,7 @@
 
 **Multi RS warning** Use the current revision. Earlier revisions added household load to the RS setpoint. Leave control disabled until commissioned. Bidirectional power control has not been validated. Some installations need separate ESS direction control. These flows do not clear directional inhibits. A selected controller or setpoint does not establish physical power flow.
 
-Experimental Node-RED flows for Venus OS Large. A GX device exposes selected Solis registers on TCP 1502. An optional dashboard switch transfers control from Dynamic ESS Auto to a Tibber Remote Dispatch request. Monitoring is the default.
+Experimental Node-RED flows for Venus OS Large. A GX device exposes selected Solis registers on TCP 1502. Choose the controller on the dashboard or through three linked Victron virtual switches. Monitoring is the default.
 
 **Hardware validation is pending.** The automated tests simulate both profiles. They do not prove compatibility with a particular Bridge, inverter firmware, BMS, grid connection or installation. This independent project is unaffiliated with Victron, Solis and Tibber.
 
@@ -23,17 +23,31 @@ Both files bind the same TCP port. Import only one. The RS profile targets a sin
 4. Keep Modbus on a trusted LAN. Reserve the Bridge IP. If the Bridge requires TCP 502, arrange a source-specific redirect for that Bridge only. Keep other clients on native Victron Modbus. Never expose the editor, dashboard or Modbus to the internet. Restrict dashboard access to trusted operators. IP filtering alone does not authenticate a device.
 5. In the flow tab environment settings enter BRIDGE_IP as the exact IPv4 address seen by Node-RED. Set a unique synthetic SOLIS_SERIAL if needed. Leave MAX_BATTERY_W at zero while verifying virtual dispatch. The server acknowledges supported virtual writes from the selected client, even while physical control is disabled. Readback of virtual registers is not evidence that an inverter acted.
 
+## Mode selection
+
+The dashboard and GX Remote Console use the same selection. In the console open the switches in **Accuregeling** and switch on the desired mode. Exactly one selection is indicated. Turning the selected switch off without picking another mode does not change policy. The indicators refresh every ten seconds. Allow fifteen seconds after startup for the virtual devices to initialise.
+
+| Selection | Behaviour |
+| --- | --- |
+| Alleen Dynamic ESS | Ignore dispatch requests. Selecting this mode during a handover releases Tibber and requests Dynamic ESS Auto. |
+| Hybride | Dynamic ESS handles zero power and expired requests. A valid nonzero dispatch can take over after release. After a normal return, a new complete dispatch can trigger the next handover. |
+| Alleen Tibber | Wait for a valid dispatch before taking over. A valid zero is an idle target. Expiry during control returns to Dynamic ESS and deselects Tibber. |
+
+Selection and actual ownership are separate. Check the dashboard for the active controller. After restart the selection defaults to Alleen Dynamic ESS without writing settings on boot. Select Hybride or Alleen Tibber again if required. If Dynamic ESS is re-enabled externally while Tibber controls power, the flow yields and selects Alleen Dynamic ESS.
+
+The optional LOW_POWER_TRIAL setting of 1 restricts transfer to idle battery power below 75 W, grid import between 200 and 1850 W, and zero PV on pvDC1. Control stops above 300 W measured battery power, above 2000 W grid import or when pvDC1 is no longer zero. Configure the power limits separately. No mode clears the inverter's charge or discharge inhibits.
+
 ## Optional control
 
 Verify the site's electrical limits and the device-specific setpoint and release behaviour before enabling. Confirm that the inverter accepts the selected output and releases it on loss of communication. Do not enable if there is another setpoint writer or no independent timeout. Keep the hardware protections active.
 
 Set MAX_BATTERY_W and MAX_IMPORT_W to positive watt limits and MAX_EXPORT_W to a nonnegative export allowance. Zero export requests no export. These are aggregate software targets. They cannot guarantee per-phase limits or prevent brief overshoot. The battery limit must be at most the reported nominal power. Leave PROFILE unchanged.
 
-- The switch starts off. A valid request needs 44100 = 1, 44105 = 2, the signed pair 44106–7 in 10 W units, and 44108. Only charge mode 1 in bits 4–5 permits grid charging. Dispatch expires at the earlier of the virtual timer and five minutes without refreshing required fields.
-- Switching on from Dynamic ESS Auto requests mode 0 once. The controller waits up to 20 seconds for fresh confirmation of both mode 0 and inactive status. Enabling Dynamic ESS externally cancels Tibber. No automatic rearming occurs. Other DESS modes are unsupported.
+- A valid request needs 44100 = 1, 44105 = 2, the signed pair 44106–7 in 10 W units, and 44108. Only charge mode 1 in bits 4–5 permits grid charging. Dispatch expires at the earlier of the virtual timer and five minutes without refreshing required fields.
+- Switching on from Dynamic ESS Auto requests mode 0 once. The controller waits up to 20 seconds for fresh confirmation of both mode 0 and inactive status. Enabling Dynamic ESS externally cancels Tibber. When a request of at least 100 W continuously produces less than 25 W in the requested direction for five minutes, control falls back to Dynamic ESS. Missing telemetry and violated bounds can stop it sooner. Other DESS modes are unsupported.
 - Every two seconds the MultiPlus controller estimates the net target from measured grid power minus battery power plus requested battery power. Multi RS uses a signed AC input target capped by request magnitude and estimated grid headroom. It requires fresh ChargeControlAcquired = 0 and DESS mode 0 before sending a setpoint. On this firmware Active can become unavailable after release. It limits the change to 200 W per tick unless the clamps take priority. Conversion losses, metering lag and firmware-specific restrictions affect actual battery power.
 - Off, expired commands, missing measurements or a limit violation stop control. MultiPlus releases its override with null. RS requests zero inverter AC input power when DESS is confirmed off. Zero AC input power can still involve battery current. Auto is requested again only if this flow took it over. Check actual mode and power after a handover.
-- A GX crash, power loss or redeploy can interrupt restoration. Switch off and verify the release before deploying or removing a flow. If interrupted, check the setpoint and manually restore the previous Dynamic ESS mode. No boot-time writes are issued.
+- A GX crash, power loss or redeploy can interrupt restoration. Select Alleen Dynamic ESS and verify the release before deploying or removing a flow. If interrupted, check the setpoint and manually restore the previous Dynamic ESS mode. No boot-time writes are issued.
 
 ## Build and test
 
