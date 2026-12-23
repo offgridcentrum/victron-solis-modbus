@@ -1,5 +1,7 @@
 # Victron Solis Modbus · Multi RS and MultiPlus
 
+**Multi RS warning** Use the current revision. Earlier revisions added household load to the RS setpoint. Leave control disabled until commissioned. Bidirectional power control has not been validated. Some installations need separate ESS direction control. These flows do not clear directional inhibits. A selected controller or setpoint does not establish physical power flow.
+
 Experimental Node-RED flows for Venus OS Large. A GX device exposes selected Solis registers on TCP 1502. An optional dashboard switch transfers control from Dynamic ESS Auto to a Tibber Remote Dispatch request. Monitoring is the default.
 
 **Hardware validation is pending.** The automated tests simulate both profiles. They do not prove compatibility with a particular Bridge, inverter firmware, BMS, grid connection or installation. This independent project is unaffiliated with Victron, Solis and Tibber.
@@ -29,8 +31,8 @@ Set MAX_BATTERY_W and MAX_IMPORT_W to positive watt limits and MAX_EXPORT_W to a
 
 - The switch starts off. A valid request needs 44100 = 1, 44105 = 2, the signed pair 44106–7 in 10 W units, and 44108. Only charge mode 1 in bits 4–5 permits grid charging. Dispatch expires at the earlier of the virtual timer and five minutes without refreshing required fields.
 - Switching on from Dynamic ESS Auto requests mode 0 once. The controller waits up to 20 seconds for fresh confirmation of both mode 0 and inactive status. Enabling Dynamic ESS externally cancels Tibber. No automatic rearming occurs. Other DESS modes are unsupported.
-- Every two seconds the controller estimates the net target from measured grid power minus battery power plus requested battery power. It limits the change to 200 W per tick unless the clamps take priority. Conversion losses, metering lag and firmware-specific restrictions affect actual battery power.
-- Off, expired commands, missing measurements or a limit violation stop control. MultiPlus releases its override with null. RS requests zero grid power when DESS is confirmed off. Zero grid power can still involve battery current. Auto is requested again only if this flow took it over. Check actual mode and power after a handover.
+- Every two seconds the MultiPlus controller estimates the net target from measured grid power minus battery power plus requested battery power. Multi RS uses a signed AC input target capped by request magnitude and estimated grid headroom. It requires fresh ChargeControlAcquired = 0 and DESS mode 0 before sending a setpoint. On this firmware Active can become unavailable after release. It limits the change to 200 W per tick unless the clamps take priority. Conversion losses, metering lag and firmware-specific restrictions affect actual battery power.
+- Off, expired commands, missing measurements or a limit violation stop control. MultiPlus releases its override with null. RS requests zero inverter AC input power when DESS is confirmed off. Zero AC input power can still involve battery current. Auto is requested again only if this flow took it over. Check actual mode and power after a handover.
 - A GX crash, power loss or redeploy can interrupt restoration. Switch off and verify the release before deploying or removing a flow. If interrupted, check the setpoint and manually restore the previous Dynamic ESS mode. No boot-time writes are issued.
 
 ## Build and test

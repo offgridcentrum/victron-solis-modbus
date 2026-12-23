@@ -11,7 +11,7 @@ for(const profile of ['RS','MultiPlus']) {
             flow,context,env,msg,class extends Date {static now(){return now}}, {status(){}});
         const measure=(values)=>Object.entries(values).forEach(([topic,payload])=>run('cache',{topic,payload}));
         measure({gridTotal:500,batteryW:0,batterySoc:50,batteryV:51,MinSOC:15,ccl:50,dcl:50,mode:1,active:1,
-            phase:1,RatedPower:4000,source:1,rsMode:1});
+            phase:1,RatedPower:4000,source:1,rsMode:1,acquired:1});
         const send=(hex,ip='192.0.2.1')=>{
             const payload=Buffer.from('00010000000001'+hex,'hex');
             payload.writeUInt16BE(payload.length-6,4);
@@ -25,7 +25,7 @@ for(const profile of ['RS','MultiPlus']) {
             assert.equal(send(frame.toString('hex'))[0],16);
         }
         const tick=payload=>run('owner',payload===undefined?{}:{topic:'select',payload});
-        const confirm=()=>{now+=2000;measure({mode:0,active:0});return tick()};
+        const confirm=()=>{now+=2000;measure({mode:0,active:0,acquired:0});return tick()};
         return {flow,env,measure,send,dispatch,tick,confirm,run,advance:t=>now+=t};
     }
     const check=(name,fn)=>test(profile+' | '+name,()=>fn(fixture()));
@@ -52,7 +52,7 @@ for(const profile of ['RS','MultiPlus']) {
         assert.deepEqual(tick().slice(0,2),[null,null]);
         assert.deepEqual(tick(true).slice(0,2),[{payload:0},null]);
         measure({mode:0});assert.equal(tick()[1],null);
-        assert.equal(confirm()[1].payload,power>0?700:300);
+        assert.equal(confirm()[1].payload,profile==='RS'?Math.sign(power)*200:(power>0?700:300));
         measure({mode:1,active:1});
         const [d,p,state]=tick();
         assert.equal(d,null);assert.equal(p?.payload??null,null);assert.equal(state.payload.stage,'off');
@@ -71,6 +71,20 @@ for(const profile of ['RS','MultiPlus']) {
     });
     check('stale measurements',({dispatch,tick,confirm,advance})=>{
         dispatch();tick(true);confirm();advance(16000);assert.equal(tick()[2].payload.stage,'off');
+    });
+    if(profile==='RS')check('RS needs positive release evidence even if Active is null',({dispatch,tick,advance,measure})=>{
+        dispatch();tick(true);advance(2000);measure({mode:0,active:null,acquired:0});
+        assert.equal(tick()[2].payload.stage,'running');
+        measure({acquired:1});assert.equal(tick()[2].payload.stage,'off');
+    });
+    if(profile==='RS')check('RS waits while DESS owns control',({dispatch,tick,advance,measure})=>{
+        dispatch();tick(true);advance(2000);measure({mode:0,active:0,acquired:1});
+        assert.equal(tick()[2].payload.stage,'waiting');
+    });
+    if(profile==='RS')for(const request of [150,-150,0])check('AC command independent of household load '+request,({measure,dispatch,tick,confirm})=>{
+        measure({gridTotal:1100});dispatch(request);tick(true);
+        assert.equal(confirm()[1].payload,request);
+        measure({gridTotal:1450});assert.equal(tick()[1].payload,request);
     });
     check('minimum SOC',({dispatch,tick,confirm,measure})=>{
         dispatch(-500);measure({batterySoc:15});assert.deepEqual(tick(true).slice(0,2),[null,null]);

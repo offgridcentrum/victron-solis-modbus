@@ -5,8 +5,12 @@ const fresh = key => {
     const a = raw[key];
     return a && now >= a[1] && now - a[1] < 15000 ? a[0] : null;
 };
-const mode = fresh('mode'), active = fresh('active');
+const mode = fresh('mode'), reported = fresh('active');
 const rs = env.get('PROFILE') === 'RS';
+// On Multi RS, Active can be null when DESS has released charge control.
+const acquired = fresh('acquired');
+const released = rs && mode === 0 && acquired === 0 && (reported === null || reported === 0);
+const active = released ? 0 : reported;
 const s = context.get('owner') || {stage:'off'};
 const v = flow.get('solis_virtual_registers') || {};
 const times = flow.get('dispatchTimes') || {};
@@ -27,11 +31,11 @@ const ready = withinLimits && Boolean(env.get('BRIDGE_IP')) && maxW > 0 && impor
     [1,3].includes(fresh('phase')) && fresh('source') === 1 &&
     [grid,bat,soc,volt,min,ccl,dcl,mode,active].every(Number.isFinite) &&
     min >= 0 && min < 100 && soc >= 0 && soc <= 100 && volt > 0 &&
-    ccl >= 0 && dcl >= 0 && (!rs || fresh('rsMode') === 1) &&
+    ccl >= 0 && dcl >= 0 && (!rs || (fresh('rsMode') === 1 && [0,1].includes(acquired))) &&
     [0,1].includes(mode) && [0,1].includes(active);
 let dess = null, sp = null;
 const stop = reason => {
-    if (s.stage === 'running' && (!rs || (mode === 0 && active === 0)))
+    if (s.stage === 'running' && (!rs || released))
         sp = {payload:rs ? 0 : null};
     if (s.restore && mode === 0) dess = {payload:1};
     // If the mode signal alone is stale, wait for a fresh read before restoring.
@@ -46,7 +50,7 @@ if (s.pendingRestore && (mode !== null || now >= s.pendingRestore)) {
 }
 if (msg.topic === 'select' && msg.payload === false) stop('Uitgeschakeld');
 else if (s.stage !== 'off' && (!ready || !dispatch)) stop('Opdracht of meting verlopen');
-else if (s.stage === 'running' && (mode !== 0 || active !== 0)) stop('Dynamic ESS heeft voorrang');
+else if (s.stage === 'running' && (mode !== 0 || active !== 0 || (rs && !released))) stop('Dynamic ESS heeft voorrang');
 else if (s.stage === 'off' && msg.topic === 'select' && msg.payload === true) {
     if (dess || !ready || !dispatch || mode !== active) s.reason = 'Controleer limieten, metingen en Bridge';
     else {
@@ -59,10 +63,10 @@ else if (s.stage === 'off' && msg.topic === 'select' && msg.payload === true) {
 }
 if (s.stage === 'waiting') {
     if (now - s.since > 20000) stop('Geen bevestiging van Dynamic ESS');
-    else if (mode === 0 && active === 0 && raw.mode[1] > s.since && raw.active[1] > s.since) {
+    else if (mode === 0 && active === 0 && raw.mode[1] > s.since && (rs ? released && raw.acquired[1] > s.since : raw.active[1] > s.since)) {
         s.stage = 'running';
-        s.reason = 'Tibber actief';
-        s.last = grid;
+        s.reason = 'Tibber geselecteerd';
+        s.last = rs ? 0 : grid;
     }
 }
 if (s.stage === 'running') {
@@ -70,14 +74,18 @@ if (s.stage === 'running') {
     const target = Math.sign(request) * Math.min(Math.abs(request),maxW,limit);
     const base = grid - bat;
     const ceiling = chargeMode === 1 ? importW : Math.min(importW,Math.max(0,base));
-    const goal = base + target;
+    // RS AcPowerSetpoint is the inverter AC input, not the site's grid target.
+    const goal = rs ? target : base + target;
     const next = Math.max(s.last - 200,Math.min(s.last + 200,goal));
-    const lower = Math.max(-exportW,base - (soc <= min ? 0 : Math.min(maxW,dcl*volt)));
-    const upper = Math.min(ceiling,base + (soc >= 100 ? 0 : Math.min(maxW,ccl*volt)));
+    const lower = rs ? Math.max(-exportW-base, Math.min(0,target))
+        : Math.max(-exportW,base - (soc <= min ? 0 : Math.min(maxW,dcl*volt)));
+    const upper = rs ? Math.min(ceiling-base, Math.max(0,target))
+        : Math.min(ceiling,base + (soc >= 100 ? 0 : Math.min(maxW,ccl*volt)));
     if (lower > upper || (target < 0 && soc <= min) || (target > 0 && soc >= 100) ||
         (request !== 0 && limit === 0)) stop('Accu- of netlimiet');
     else {
-        s.last = Math.round(Math.max(lower,Math.min(upper,next)));
+        const bounded = Math.max(lower,Math.min(upper,next));
+        s.last = rs ? Math.trunc(bounded) : Math.round(bounded);
         sp = {payload:s.last};
     }
 }

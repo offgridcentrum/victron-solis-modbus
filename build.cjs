@@ -42,6 +42,7 @@ for (const profile of ['RS','MultiPlus']) {
         pvDC1:rs?['multi/0','/Yield/Power']:['system','/Dc/Pv/Power'],
         energyDC1:[rs?'multi/0':'solarcharger/277','/Yield/System']
     };
+    if(rs) inputs.acquired=['system','/DynamicEss/ChargeControlAcquired'];
     if(rs) inputs.rsMode=[inverter,'/Settings/Ess/Mode'];
     for(let i=1;i<=3;i++)inputs['ConsumL'+i]=['system','/Ac/Consumption/L'+i+'/Power'];
     let y=360;
