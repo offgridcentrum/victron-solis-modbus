@@ -1,0 +1,1332 @@
+[
+  {
+    "id": "solis_RS_tab",
+    "type": "tab",
+    "label": "Solis | RS",
+    "env": [
+      {
+        "name": "PROFILE",
+        "value": "RS",
+        "type": "str"
+      },
+      {
+        "name": "SOLIS_SERIAL",
+        "value": "S2WLSTFAKE001",
+        "type": "str"
+      },
+      {
+        "name": "BRIDGE_IP",
+        "value": "",
+        "type": "str"
+      },
+      {
+        "name": "MAX_BATTERY_W",
+        "value": "0",
+        "type": "str"
+      },
+      {
+        "name": "MAX_IMPORT_W",
+        "value": "0",
+        "type": "str"
+      },
+      {
+        "name": "MAX_EXPORT_W",
+        "value": "0",
+        "type": "str"
+      }
+    ]
+  },
+  {
+    "type": "tcp in",
+    "name": "Solis Modbus TCP :1502",
+    "server": "server",
+    "host": "",
+    "port": "1502",
+    "datamode": "stream",
+    "datatype": "buffer",
+    "newline": "",
+    "topic": "modbus",
+    "base64": false,
+    "x": 150,
+    "y": 60,
+    "id": "solis_RS_tcp",
+    "z": "solis_RS_tab",
+    "wires": [
+      [
+        "solis_RS_server"
+      ]
+    ]
+  },
+  {
+    "type": "function",
+    "name": "Solis Modbus",
+    "func": "\n// Virtuele Solis S6-EH3P / S6-EH1P Modbus TCP-server (FC 1-6, 8, 15-17, 22, 23, 43).\n// Leest uit flow \"solis_regs\" (gemaakt door \"Build register map\"). Schrijfacties gaan alleen naar het\n// virtuele geheugen en nooit naar Victron. Live-registers 33000-35999 en 43019 zijn beschermd (ack + log).\nconst MAXLOG = 100, MAXW = 50, K_EXP = \"solis_dispatch_expires\";\nconst D = { 44101: 5, 44105: 1 };                       // startwaarden Remote Dispatch\nconst now = Date.now();\n\nconst chunk = Buffer.isBuffer(msg.payload) ? msg.payload : Buffer.from(msg.payload || []);\nconst peer = String(msg.ip || \"?\").replace(/^::ffff:/, \"\") + \":\" + (msg.port || \"?\");\n\n// onvolledige frames per client (max 16 clients, max 60 s)\nconst pend = context.get(\"pend\") || {};\nfor (const k in pend) if (now - pend[k].t > 60000) delete pend[k];\nlet rx = pend[peer] ? Buffer.concat([pend[peer].b, chunk]) : chunk;\ndelete pend[peer];\nif (rx.length > 16384) { context.set(\"pend\", pend); return null; }\n\nconst allowed = String(env.get(\"BRIDGE_IP\") || \"\").trim();\nconst trusted = allowed !== \"\" && String(msg.ip || \"\").replace(/^::ffff:/, \"\") === allowed;\nconst R = flow.get(\"solis_regs\") || {};\nlet V = flow.get(\"solis_virtual_registers\");\nif (!V) { V = {}; flow.set(\"solis_virtual_registers\", V); }\nlet C = flow.get(\"solis_virtual_coils\");\nif (!C) { C = {}; flow.set(\"solis_virtual_coils\", C); }\n\nif (V[44100] === 1 && !(flow.get(K_EXP) > now)) V[44100] = 0;\nconst model = Number(flow.get(\"solis_phase_type\")) === 2030 ? \"Solis S6-EH1P\" : \"Solis S6-EH3P\";\n\n// ---- logboek (reset om middernacht, lokale tijd van de Cerbo) ----\nconst day = Math.floor((now - new Date(now).getTimezoneOffset() * 60000) / 86400000);\nlet L = flow.get(\"solis_log\");\nif (!L || L.day !== day) {\n    L = { day, since: now, reads: {}, nk: 0, rn: 0, drop: 0, writes: [], wn: 0 };\n    flow.set(\"solis_log\", L);\n}\nconst logRead = (fc, s, q) => {\n    const e = s + q - 1, k = fc + \":\" + s + \"-\" + e;\n    let r = L.reads[k];\n    if (!r && L.nk < MAXLOG) { r = L.reads[k] = { fc, s, e, n: 0, t: 0 }; L.nk++; }\n    L.rn++;\n    if (r) { r.n++; r.t = now; } else L.drop++;\n};\nconst logWrite = (fc, s, q, vals, prot) => {\n    L.wn++;\n    L.writes.unshift({ t: now, c: peer, fc, a: s, n: q, v: vals.slice(0, 12), p: prot });\n    if (L.writes.length > MAXW) L.writes.length = MAXW;\n};\n\n// ---- registers lezen / schrijven ----\nconst prot = a => (a >= 33000 && a <= 35999) || a === 43019;\nconst rd = a => {\n    if (prot(a)) {\n        if (a === 34502) return 0xAA55;                  // Remote Dispatch capability\n        if (a === 34503) return 1;                       // versie\n        if (a === 34504) return V[44100] === 1 ? 2 : 0;  // status\n        return R[a] || 0;\n    }\n    if (a === 44101 && V[44100] === 1) {                 // resterende failsafe-minuten\n        const e = Number(flow.get(K_EXP)) || 0;\n        if (e) return Math.max(0, Math.ceil((e - Date.now()) / 60000));\n    }\n    const v = V[a] ?? D[a] ?? R[a];\n    return v === undefined ? 0 : v;\n};\nconst wr = (a, val) => {\n    if (prot(a)) return false;\n    if (a >= 44100 && a <= 44108) {\n        const times = flow.get(\"dispatchTimes\") || {};\n        times[a] = now;\n        flow.set(\"dispatchTimes\", times);\n    }\n    V[a] = val & 0xFFFF;\n    if (a === 44100 || a === 44101) {                    // failsafe-timer starten/herstarten\n        const en = V[44100] === 1, m = V[44101] ?? D[44101];\n        const exp = Number(flow.get(K_EXP)) || 0;\n        if (a === 44100) {\n            if (!en) flow.set(K_EXP, 0);\n            else if (exp <= now) flow.set(K_EXP, m > 0 ? now + m * 60000 : 0);\n        } else flow.set(K_EXP, en && m > 0 ? now + m * 60000 : 0);\n    }\n    return true;\n};\nconst regsPdu = (fc, s, q) => {\n    logRead(fc, s, q);\n    const o = Buffer.alloc(2 + q * 2);\n    o[0] = fc; o[1] = q * 2;\n    for (let i = 0; i < q; i++) o.writeUInt16BE(rd(s + i), 2 + i * 2);\n    return o;\n};\n\n// ---- PDU afhandeling ----\nconst handle = (fc, p) => {\n    const exc = c => Buffer.from([fc | 0x80, c]);\n    if ([5,6,15,16,22,23].includes(fc) && !trusted) return exc(1);\n    const w = o => p.readUInt16BE(o);\n    switch (fc) {\n        case 3: case 4: {\n            if (p.length !== 5) return exc(3);\n            const s = w(1), q = w(3);\n            if (q < 1 || q > 125 || s + q > 65536) return exc(3);\n            return regsPdu(fc, s, q);\n        }\n        case 1: case 2: {\n            if (p.length !== 5) return exc(3);\n            const s = w(1), q = w(3);\n            if (q < 1 || q > 2000 || s + q > 65536) return exc(3);\n            const o = Buffer.alloc(2 + Math.ceil(q / 8));\n            o[0] = fc; o[1] = o.length - 2;\n            for (let i = 0; i < q; i++) if (C[s + i]) o[2 + (i >> 3)] |= 1 << (i & 7);\n            return o;\n        }\n        case 5: {\n            if (p.length !== 5) return exc(3);\n            const a = w(1), x = w(3);\n            if (x !== 0 && x !== 0xFF00) return exc(3);\n            C[a] = x ? 1 : 0;\n            logWrite(5, a, 1, [C[a]], false);\n            return Buffer.from(p);\n        }\n        case 6: {\n            if (p.length !== 5) return exc(3);\n            const a = w(1), x = w(3);\n            logWrite(6, a, 1, [x], !wr(a, x));\n            return Buffer.from(p);\n        }\n        case 15: {\n            if (p.length < 6) return exc(3);\n            const s = w(1), q = w(3), bc = p[5];\n            if (q < 1 || q > 1968 || s + q > 65536 || bc !== Math.ceil(q / 8) || p.length !== 6 + bc) return exc(3);\n            const vals = [];\n            for (let i = 0; i < q; i++) { const b = (p[6 + (i >> 3)] >> (i & 7)) & 1; C[s + i] = b; vals.push(b); }\n            logWrite(15, s, q, vals, false);\n            return Buffer.from(p.subarray(0, 5));\n        }\n        case 16: {\n            if (p.length < 6) return exc(3);\n            const s = w(1), q = w(3), bc = p[5];\n            if (q < 1 || q > 123 || s + q > 65536 || bc !== q * 2 || p.length !== 6 + bc) return exc(3);\n            const vals = []; let pr = false;\n            for (let i = 0; i < q; i++) {\n                const x = p.readUInt16BE(6 + i * 2);\n                vals.push(x);\n                if (!wr(s + i, x)) pr = true;\n            }\n            logWrite(16, s, q, vals, pr);\n            return Buffer.from(p.subarray(0, 5));\n        }\n        case 22: {\n            if (p.length !== 7) return exc(3);\n            const a = w(1), am = w(3), om = w(5);\n            const x = ((rd(a) & am) | (om & ~am)) & 0xFFFF;\n            logWrite(22, a, 1, [x], !wr(a, x));\n            return Buffer.from(p);\n        }\n        case 23: {\n            if (p.length < 10) return exc(3);\n            const rs = w(1), rq = w(3), ws = w(5), wq = w(7), bc = p[9];\n            if (rq < 1 || rq > 125 || rs + rq > 65536 || wq < 1 || wq > 121 || ws + wq > 65536 ||\n                bc !== wq * 2 || p.length !== 10 + bc) return exc(3);\n            const vals = []; let pr = false;\n            for (let i = 0; i < wq; i++) {\n                const x = p.readUInt16BE(10 + i * 2);\n                vals.push(x);\n                if (!wr(ws + i, x)) pr = true;\n            }\n            logWrite(23, ws, wq, vals, pr);\n            return regsPdu(23, rs, rq);\n        }\n        case 8: return Buffer.from(p);\n        case 17: {\n            const id = Buffer.from(model, \"ascii\");\n            return Buffer.concat([Buffer.from([17, id.length + 1]), id, Buffer.from([0xFF])]);\n        }\n        case 43: {\n            if (p.length < 4 || p[1] !== 14) return exc(1);\n            const objs = [\"Ginlong\", model, \"1.0\"];\n            const parts = [Buffer.from([43, 14, 1, 1, 0, 0, objs.length])];\n            objs.forEach((s, i) => parts.push(Buffer.from([i, s.length]), Buffer.from(s, \"ascii\")));\n            return Buffer.concat(parts);\n        }\n        default: return exc(1);\n    }\n};\n\n// ---- Modbus TCP frames ----\nconst out = [];\nwhile (rx.length >= 7) {\n    const len = rx.readUInt16BE(4);\n    if (rx.readUInt16BE(2) !== 0 || len < 2 || len > 254) { rx = rx.subarray(1); continue; }   // hersynchroniseren\n    if (rx.length < 6 + len) break;\n    const f = rx.subarray(0, 6 + len);\n    rx = rx.subarray(6 + len);\n    const pdu = handle(f[7], f.subarray(7));\n    const o = Buffer.alloc(7 + pdu.length);\n    f.copy(o, 0, 0, 2);\n    o.writeUInt16BE(1 + pdu.length, 4);\n    o[6] = f[6];\n    pdu.copy(o, 7);\n    out.push({ payload: o, _session: msg._session });\n}\nif (rx.length > 0 && rx.length <= 259 && Object.keys(pend).length < 16) pend[peer] = { b: Buffer.from(rx), t: now };\ncontext.set(\"pend\", pend);\n\nif (out.length && now - (context.get(\"st\") || 0) > 10000) {\n    context.set(\"st\", now);\n    node.status({ fill: \"green\", shape: \"dot\", text: model + \" | requests \" + L.rn + \" | writes \" + L.wn });\n}\nreturn [out];\n",
+    "outputs": 1,
+    "libs": [],
+    "initialize": "flow.set('solis_virtual_registers',{});flow.set('dispatchTimes',{});flow.set('solis_dispatch_expires',0);",
+    "id": "solis_RS_server",
+    "z": "solis_RS_tab",
+    "x": 440,
+    "y": 60,
+    "wires": [
+      [
+        "solis_RS_reply"
+      ]
+    ]
+  },
+  {
+    "type": "tcp out",
+    "name": "Reply to Tibber client",
+    "host": "",
+    "port": "",
+    "beserver": "reply",
+    "base64": false,
+    "end": false,
+    "x": 750,
+    "y": 60,
+    "id": "solis_RS_reply",
+    "z": "solis_RS_tab",
+    "wires": []
+  },
+  {
+    "type": "inject",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "2",
+    "once": true,
+    "onceDelay": 1,
+    "payloadType": "date",
+    "id": "solis_RS_tick",
+    "z": "solis_RS_tab",
+    "x": 130,
+    "y": 160,
+    "wires": [
+      [
+        "solis_RS_map",
+        "solis_RS_owner"
+      ]
+    ]
+  },
+  {
+    "type": "function",
+    "name": "Solis registers",
+    "func": "// Build register map: elke 5 s. Zet alle Solis-registers klaar in flow \"solis_regs\"\n// en de meetwaarden in \"solis_view\". Eén bron van waarheid voor beide.\n\nconst now = Date.now();\nconst MAX_AGE = 30000;\nconst raw = flow.get(\"solis_raw\") || {};\n\nconst get = k => {\n    const e = raw[k];\n    return e && now - e[1] <= MAX_AGE ? e[0] : null;\n};\n\nconst sum = (keys, all) => {\n    let s = 0, n = 0;\n    for (const k of keys) {\n        const v = get(k);\n        if (v !== null) {\n            s += v;\n            n++;\n        }\n    }\n    return n && (!all || n === keys.length) ? s : null;\n};\n\nconst u16 = v => Math.max(0, Math.min(65535, Math.round(Number(v) || 0)));\n\nconst pv   = sum([\"pvAC1\", \"pvAC2\", \"pvDC1\", \"pvDC2\"], false);\nconst grid = get(\"gridTotal\");\nconst bat  = get(\"batteryW\");\nconst soc  = get(\"batterySoc\");\nconst volt = get(\"batteryV\");\nconst cap  = get(\"batteryCap\");\n\nlet load = sum([\"ConsumL1\", \"ConsumL2\", \"ConsumL3\"], false);\nif (load !== null) load = Math.max(0, load);\n\n// Levensduurteller\nlet kwh = sum([\"energyAC1\", \"energyAC2\", \"energyDC1\", \"energyDC2\"], false);\nif (kwh === null) {\n    kwh = flow.get(\"solis_kwh_last\") || 0;\n} else {\n    flow.set(\"solis_kwh_last\", kwh);\n}\n\nconst R = {};\n\n// Automatische fasetelling\n// 2030 = 1-fase, 2050 = 3-fase.\n// Bij ontbrekende of ongeldige waarde standaard 3-fase.\nconst phaseType = Number(flow.get(\"solis_phase_type\"));\nconst phases = phaseType === 2030 ? 1 : 3;\nconst solisPhaseType = phases === 1 ? 2030 : 2050;\n\n// Identificatie en firmware\nR[33000] = 0;    // Product model number\nR[33001] = 15;   // DSP firmware major\nR[33002] = 79;   // HMI firmware major\nR[33003] = 0;    // Protocol version (voorlopige simulatie)\nR[33021] = 162;  // DSP firmware subversion\nR[33069] = 3;    // HMI firmware subversion\nR[33070] = 0;    // Warning / fault: geen fout gesimuleerd\n\nconst u32 = (a, v) => {\n    const n = Math.max(0, Math.min(4294967295, Math.round(Number(v) || 0)));\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\nconst s32 = (a, v) => {\n    let n = Math.max(-2147483648, Math.min(2147483647, Math.round(Number(v) || 0)));\n    if (n < 0) n += 4294967296;\n    R[a] = Math.floor(n / 65536);\n    R[a + 1] = n % 65536;\n};\n\n// Synthetic identification only\nconst serial = String(env.get(\"SOLIS_SERIAL\") || \"S2WLSTFAKE001\").slice(0, 32);\n\nconst ser = Buffer.alloc(32);\nser.write(serial, \"ascii\");\n\nfor (let i = 0; i < 16; i++) {\n    R[33004 + i] = ser.readUInt16BE(i * 2);\n}\n\n// Rated apparent power rechtstreeks vanuit Victron.\n// Geen begrenzing meer op basis van AC-import, AC-export of MultiGridLimit.\n// Solis-register 33067 gebruikt eenheden van 10 W.\n\nconst ratedPower = Number(flow.get(\"solis_rated_power\")) || 0;\n\nR[33067] = u16(ratedPower / 10);\n\n// Overige registers\nR[33121] = bat !== null && soc !== null ? 1 : 0;\nR[33135] = bat !== null && bat < 0 ? 1 : 0;\nR[33139] = u16(soc || 0);\nR[33140] = u16(flow.get(\"solis_battery_soh\") ?? 100);\nR[33141] = u16((volt || 0) * 100);\n\nu32(33146, load || 0);\ns32(33149, bat || 0);\ns32(33263, -(grid || 0));\n\nR[35000] = solisPhaseType;\nR[43010] = 100;\nR[43011] = u16(flow.get(\"solis_min_soc\") ?? 10);\nR[43019] = u16(cap || 0);\n\n// Opslaan\nflow.set(\"solis_regs\", R);\n\nflow.set(\"solis_view\", {\n    pv,\n    grid,\n    bat,\n    soc,\n    volt,\n    cap,\n    load,\n    kwh,\n    serial,\n    phases,\n    ratedPower\n});\n\nreturn null;",
+    "outputs": 0,
+    "libs": [],
+    "id": "solis_RS_map",
+    "z": "solis_RS_tab",
+    "x": 420,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "type": "function",
+    "name": "Tibber / Dynamic ESS",
+    "func": "// Node-RED function. Output 1 DESS mode, 2 transient setpoint, 3 dashboard.\nconst now = Date.now();\nconst raw = flow.get('solis_raw') || {};\nconst fresh = key => {\n    const a = raw[key];\n    return a && now >= a[1] && now - a[1] < 15000 ? a[0] : null;\n};\nconst mode = fresh('mode'), active = fresh('active');\nconst rs = env.get('PROFILE') === 'RS';\nconst s = context.get('owner') || {stage:'off'};\nconst v = flow.get('solis_virtual_registers') || {};\nconst times = flow.get('dispatchTimes') || {};\nconst valid = [44100,44105,44106,44107,44108].every(a =>\n    times[a] > 0 && now >= times[a] && now - times[a] < 300000);\nconst request = ((v[44106] << 16) | v[44107]) * 10;\nconst chargeMode = (v[44108] >> 4) & 3;\nconst dispatch = valid && v[44100] === 1 && v[44105] === 2 &&\n    chargeMode !== 3 && flow.get('solis_dispatch_expires') > now;\nconst grid = fresh('gridTotal'), bat = fresh('batteryW'), soc = fresh('batterySoc');\nconst volt = fresh('batteryV'), min = fresh('MinSOC');\nconst maxW = Number(env.get('MAX_BATTERY_W'));\nconst importW = Number(env.get('MAX_IMPORT_W')), exportW = Number(env.get('MAX_EXPORT_W'));\nconst rated = fresh('RatedPower'), ccl = fresh('ccl'), dcl = fresh('dcl');\nconst withinLimits = request === 0 || (request > 0 ? soc < 100 && ccl > 0 : soc > min && dcl > 0);\nconst ready = withinLimits && Boolean(env.get('BRIDGE_IP')) && maxW > 0 && importW > 0 && exportW >= 0 &&\n    [maxW,importW,exportW].every(Number.isFinite) && maxW <= rated &&\n    [1,3].includes(fresh('phase')) && fresh('source') === 1 &&\n    [grid,bat,soc,volt,min,ccl,dcl,mode,active].every(Number.isFinite) &&\n    min >= 0 && min < 100 && soc >= 0 && soc <= 100 && volt > 0 &&\n    ccl >= 0 && dcl >= 0 && (!rs || fresh('rsMode') === 1) &&\n    [0,1].includes(mode) && [0,1].includes(active);\nlet dess = null, sp = null;\nconst stop = reason => {\n    if (s.stage === 'running' && (!rs || (mode === 0 && active === 0)))\n        sp = {payload:rs ? 0 : null};\n    if (s.restore && mode === 0) dess = {payload:1};\n    // If the mode signal alone is stale, wait for a fresh read before restoring.\n    if (s.restore && mode === null) s.pendingRestore = now + 60000;\n    s.stage = 'off';\n    s.restore = false;\n    s.reason = reason;\n};\nif (s.pendingRestore && (mode !== null || now >= s.pendingRestore)) {\n    if (mode === 0 && now < s.pendingRestore) dess = {payload:1};\n    delete s.pendingRestore;\n}\nif (msg.topic === 'select' && msg.payload === false) stop('Uitgeschakeld');\nelse if (s.stage !== 'off' && (!ready || !dispatch)) stop('Opdracht of meting verlopen');\nelse if (s.stage === 'running' && (mode !== 0 || active !== 0)) stop('Dynamic ESS heeft voorrang');\nelse if (s.stage === 'off' && msg.topic === 'select' && msg.payload === true) {\n    if (dess || !ready || !dispatch || mode !== active) s.reason = 'Controleer limieten, metingen en Bridge';\n    else {\n        s.stage = 'waiting';\n        s.since = now;\n        s.restore = mode === 1;\n        s.reason = 'Wachten op bevestiging';\n        if (s.restore) dess = {payload:0};\n    }\n}\nif (s.stage === 'waiting') {\n    if (now - s.since > 20000) stop('Geen bevestiging van Dynamic ESS');\n    else if (mode === 0 && active === 0 && raw.mode[1] > s.since && raw.active[1] > s.since) {\n        s.stage = 'running';\n        s.reason = 'Tibber actief';\n        s.last = grid;\n    }\n}\nif (s.stage === 'running') {\n    const limit = request > 0 ? ccl * volt : dcl * volt;\n    const target = Math.sign(request) * Math.min(Math.abs(request),maxW,limit);\n    const base = grid - bat;\n    const ceiling = chargeMode === 1 ? importW : Math.min(importW,Math.max(0,base));\n    const goal = base + target;\n    const next = Math.max(s.last - 200,Math.min(s.last + 200,goal));\n    const lower = Math.max(-exportW,base - (soc <= min ? 0 : Math.min(maxW,dcl*volt)));\n    const upper = Math.min(ceiling,base + (soc >= 100 ? 0 : Math.min(maxW,ccl*volt)));\n    if (lower > upper || (target < 0 && soc <= min) || (target > 0 && soc >= 100) ||\n        (request !== 0 && limit === 0)) stop('Accu- of netlimiet');\n    else {\n        s.last = Math.round(Math.max(lower,Math.min(upper,next)));\n        sp = {payload:s.last};\n    }\n}\ncontext.set('owner',s);\nreturn [dess,sp,{payload:{stage:s.stage,reason:s.reason || 'Alleen uitlezen',mode,active,\n    ready,request:dispatch ? request : null,grid,bat,soc,setpoint:s.stage==='running'?s.last:null}}];\n",
+    "outputs": 3,
+    "libs": [],
+    "initialize": "context.set('owner',{stage:'off'});",
+    "id": "solis_RS_owner",
+    "z": "solis_RS_tab",
+    "x": 430,
+    "y": 200,
+    "wires": [
+      [
+        "solis_RS_dess"
+      ],
+      [
+        "solis_RS_setpoint"
+      ],
+      [
+        "solis_RS_panel"
+      ]
+    ]
+  },
+  {
+    "type": "victron-output-dess",
+    "outputs": 0,
+    "service": "com.victronenergy.settings",
+    "path": "/Settings/DynamicEss/Mode",
+    "serviceObj": {
+      "service": "com.victronenergy.settings",
+      "name": "Venus settings",
+      "communityTag": "dess"
+    },
+    "pathObj": {
+      "path": "/Settings/DynamicEss/Mode",
+      "type": "enum",
+      "name": "Dynamic ESS mode",
+      "enum": {
+        "0": "Off",
+        "1": "Auto",
+        "4": "Node-RED"
+      },
+      "mode": "both"
+    },
+    "name": "DESS mode",
+    "onlyChanges": false,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "conditionalMode": false,
+    "condition1Operator": ">",
+    "condition1HysteresisEnabled": false,
+    "condition1HysteresisThreshold": "",
+    "condition2Enabled": false,
+    "condition2Service": "",
+    "condition2Path": "",
+    "condition2Operator": ">",
+    "logicOperator": "AND",
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "outputOnChange": false,
+    "debounce": 0,
+    "x": 780,
+    "y": 140,
+    "id": "solis_RS_dess",
+    "z": "solis_RS_tab",
+    "wires": []
+  },
+  {
+    "type": "victron-output-custom",
+    "outputs": 0,
+    "service": "com.victronenergy.acsystem/0",
+    "path": "/Ess/AcPowerSetpoint",
+    "serviceObj": {
+      "service": "com.victronenergy.acsystem/0",
+      "name": "com.victronenergy.acsystem/0"
+    },
+    "pathObj": {
+      "path": "/Ess/AcPowerSetpoint",
+      "name": "/Ess/AcPowerSetpoint",
+      "type": "number"
+    },
+    "name": "Multi RS | AC setpoint",
+    "onlyChanges": false,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "conditionalMode": false,
+    "condition1Operator": ">",
+    "condition1HysteresisEnabled": false,
+    "condition1HysteresisThreshold": "",
+    "condition2Enabled": false,
+    "condition2Service": "",
+    "condition2Path": "",
+    "condition2Operator": ">",
+    "logicOperator": "AND",
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "outputOnChange": false,
+    "debounce": 0,
+    "x": 780,
+    "y": 200,
+    "id": "solis_RS_setpoint",
+    "z": "solis_RS_tab",
+    "wires": []
+  },
+  {
+    "type": "ui-template",
+    "name": "Tibber",
+    "group": "solis_RS_group",
+    "width": "12",
+    "height": "7",
+    "order": 1,
+    "templateScope": "local",
+    "format": "<template>\n  <div v-if=\"msg?.payload\" class=\"pa-4\">\n    <h2>{{ msg.payload.reason }}</h2>\n    <p>Dynamic ESS {{ msg.payload.mode == null ? 'onbekend' : msg.payload.mode ? 'aan' : 'uit' }}</p>\n    <v-switch label=\"Tibber laten laden en ontladen\" color=\"primary\"\n      :model-value=\"msg.payload.stage !== 'off'\"\n      :disabled=\"msg.payload.stage === 'off' && (!msg.payload.ready || msg.payload.request == null)\"\n      @update:model-value=\"v => send({topic:'select',payload:v})\" />\n    <p v-if=\"!msg.payload.ready\">Controleer de Bridge, vermogenslimieten en meetpunten.</p>\n    <p v-else-if=\"msg.payload.request == null\">Wachten op een geldige Bridge-opdracht.</p>\n    <table style=\"width:100%;text-align:left\">\n      <tr v-for=\"row in [['Accu','soc','%'],['Accuvermogen','bat','W'],['Net','grid','W'],['Tibber-verzoek','request','W'],['Netdoel','setpoint','W']]\" :key=\"row[1]\">\n        <th>{{ row[0] }}</th><td>{{ msg.payload[row[1]] ?? '—' }} {{ row[2] }}</td>\n      </tr>\n    </table>\n  </div>\n</template>\n",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "id": "solis_RS_panel",
+    "z": "solis_RS_tab",
+    "x": 780,
+    "y": 280,
+    "wires": [
+      [
+        "solis_RS_owner"
+      ]
+    ]
+  },
+  {
+    "type": "ui-group",
+    "name": "RS",
+    "page": "solis_RS_page",
+    "width": "12",
+    "height": "7",
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default",
+    "id": "solis_RS_group"
+  },
+  {
+    "type": "ui-page",
+    "name": "Solis Proxy",
+    "path": "/tibber",
+    "icon": "mdi-transmission-tower",
+    "layout": "grid",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 2,
+    "className": "",
+    "visible": true,
+    "disabled": false,
+    "id": "solis_RS_page",
+    "ui": "solis_RS_base",
+    "theme": "solis_RS_theme"
+  },
+  {
+    "type": "ui-base",
+    "name": "Solis",
+    "path": "/solis",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false,
+    "id": "solis_RS_base"
+  },
+  {
+    "type": "ui-theme",
+    "name": "Solis Proxy Theme",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#1565c0",
+      "bgPage": "#eef2f6",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d5dce5"
+    },
+    "sizes": {
+      "pagePadding": "16px",
+      "groupGap": "16px",
+      "groupBorderRadius": "12px",
+      "widgetGap": "12px",
+      "density": "default"
+    },
+    "id": "solis_RS_theme"
+  },
+  {
+    "type": "function",
+    "name": "Victron cache",
+    "func": "const k = msg.topic;\nconst v = msg.payload?.value ?? msg.payload;\nconst raw = flow.get('solis_raw') || {};\nif (typeof v === 'number' && Number.isFinite(v)) {\n    raw[k] = [v,Date.now()];\n    if (k === 'phase' && [1,3].includes(v)) flow.set('solis_phase_type', v===1?2030:2050);\n    if (k === 'RatedPower') flow.set('solis_rated_power',v);\n    if (k === 'MinSOC') flow.set('solis_min_soc',v);\n    if (k === 'SOH') flow.set('solis_battery_soh',v);\n} else delete raw[k];\nflow.set('solis_raw',raw);\nreturn null;\n",
+    "outputs": 0,
+    "libs": [],
+    "id": "solis_RS_cache",
+    "z": "solis_RS_tab",
+    "x": 810,
+    "y": 650,
+    "wires": []
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "gridTotal",
+    "outputs": 1,
+    "service": "com.victronenergy.grid/0",
+    "path": "/Ac/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.grid/0",
+      "name": "com.victronenergy.grid/0"
+    },
+    "pathObj": {
+      "path": "/Ac/Power",
+      "name": "/Ac/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_gridTotal",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 360,
+    "wires": [
+      [
+        "solis_RS_tag_gridTotal"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag gridTotal",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "gridTotal",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_gridTotal",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 360,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "batteryW",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Dc/Battery/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Dc/Battery/Power",
+      "name": "/Dc/Battery/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_batteryW",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 410,
+    "wires": [
+      [
+        "solis_RS_tag_batteryW"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag batteryW",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "batteryW",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_batteryW",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 410,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "batterySoc",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Dc/Battery/Soc",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Dc/Battery/Soc",
+      "name": "/Dc/Battery/Soc",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_batterySoc",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 460,
+    "wires": [
+      [
+        "solis_RS_tag_batterySoc"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag batterySoc",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "batterySoc",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_batterySoc",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 460,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "batteryV",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Dc/Battery/Voltage",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Dc/Battery/Voltage",
+      "name": "/Dc/Battery/Voltage",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_batteryV",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 510,
+    "wires": [
+      [
+        "solis_RS_tag_batteryV"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag batteryV",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "batteryV",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_batteryV",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 510,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "batteryCap",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Dc/Battery/Capacity",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Dc/Battery/Capacity",
+      "name": "/Dc/Battery/Capacity",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_batteryCap",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 560,
+    "wires": [
+      [
+        "solis_RS_tag_batteryCap"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag batteryCap",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "batteryCap",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_batteryCap",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 560,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "SOH",
+    "outputs": 1,
+    "service": "com.victronenergy.battery/512",
+    "path": "/Soh",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/512",
+      "name": "com.victronenergy.battery/512"
+    },
+    "pathObj": {
+      "path": "/Soh",
+      "name": "/Soh",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_SOH",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 610,
+    "wires": [
+      [
+        "solis_RS_tag_SOH"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag SOH",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "SOH",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_SOH",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 610,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "ccl",
+    "outputs": 1,
+    "service": "com.victronenergy.battery/512",
+    "path": "/Info/MaxChargeCurrent",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/512",
+      "name": "com.victronenergy.battery/512"
+    },
+    "pathObj": {
+      "path": "/Info/MaxChargeCurrent",
+      "name": "/Info/MaxChargeCurrent",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_ccl",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 660,
+    "wires": [
+      [
+        "solis_RS_tag_ccl"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag ccl",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "ccl",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_ccl",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 660,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "dcl",
+    "outputs": 1,
+    "service": "com.victronenergy.battery/512",
+    "path": "/Info/MaxDischargeCurrent",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/512",
+      "name": "com.victronenergy.battery/512"
+    },
+    "pathObj": {
+      "path": "/Info/MaxDischargeCurrent",
+      "name": "/Info/MaxDischargeCurrent",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_dcl",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 710,
+    "wires": [
+      [
+        "solis_RS_tag_dcl"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag dcl",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "dcl",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_dcl",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 710,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "phase",
+    "outputs": 1,
+    "service": "com.victronenergy.acsystem/0",
+    "path": "/Ac/NumberOfPhases",
+    "serviceObj": {
+      "service": "com.victronenergy.acsystem/0",
+      "name": "com.victronenergy.acsystem/0"
+    },
+    "pathObj": {
+      "path": "/Ac/NumberOfPhases",
+      "name": "/Ac/NumberOfPhases",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_phase",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 760,
+    "wires": [
+      [
+        "solis_RS_tag_phase"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag phase",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "phase",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_phase",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 760,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "RatedPower",
+    "outputs": 1,
+    "service": "com.victronenergy.acsystem/0",
+    "path": "/Ac/Out/L1/NominalInverterPower",
+    "serviceObj": {
+      "service": "com.victronenergy.acsystem/0",
+      "name": "com.victronenergy.acsystem/0"
+    },
+    "pathObj": {
+      "path": "/Ac/Out/L1/NominalInverterPower",
+      "name": "/Ac/Out/L1/NominalInverterPower",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_RatedPower",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 810,
+    "wires": [
+      [
+        "solis_RS_tag_RatedPower"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag RatedPower",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "RatedPower",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_RatedPower",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 810,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "source",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Ac/ActiveIn/Source",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Ac/ActiveIn/Source",
+      "name": "/Ac/ActiveIn/Source",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_source",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 860,
+    "wires": [
+      [
+        "solis_RS_tag_source"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag source",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "source",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_source",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 860,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "mode",
+    "outputs": 1,
+    "service": "com.victronenergy.settings",
+    "path": "/Settings/DynamicEss/Mode",
+    "serviceObj": {
+      "service": "com.victronenergy.settings",
+      "name": "com.victronenergy.settings"
+    },
+    "pathObj": {
+      "path": "/Settings/DynamicEss/Mode",
+      "name": "/Settings/DynamicEss/Mode",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_mode",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 910,
+    "wires": [
+      [
+        "solis_RS_tag_mode"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag mode",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "mode",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_mode",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 910,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "active",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/DynamicEss/Active",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/DynamicEss/Active",
+      "name": "/DynamicEss/Active",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_active",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 960,
+    "wires": [
+      [
+        "solis_RS_tag_active"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag active",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "active",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_active",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 960,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "MinSOC",
+    "outputs": 1,
+    "service": "com.victronenergy.settings",
+    "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
+    "serviceObj": {
+      "service": "com.victronenergy.settings",
+      "name": "com.victronenergy.settings"
+    },
+    "pathObj": {
+      "path": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
+      "name": "/Settings/CGwacs/BatteryLife/MinimumSocLimit",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_MinSOC",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1010,
+    "wires": [
+      [
+        "solis_RS_tag_MinSOC"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag MinSOC",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "MinSOC",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_MinSOC",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1010,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "pvDC1",
+    "outputs": 1,
+    "service": "com.victronenergy.multi/0",
+    "path": "/Yield/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.multi/0",
+      "name": "com.victronenergy.multi/0"
+    },
+    "pathObj": {
+      "path": "/Yield/Power",
+      "name": "/Yield/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_pvDC1",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1060,
+    "wires": [
+      [
+        "solis_RS_tag_pvDC1"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag pvDC1",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "pvDC1",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_pvDC1",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1060,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "energyDC1",
+    "outputs": 1,
+    "service": "com.victronenergy.multi/0",
+    "path": "/Yield/System",
+    "serviceObj": {
+      "service": "com.victronenergy.multi/0",
+      "name": "com.victronenergy.multi/0"
+    },
+    "pathObj": {
+      "path": "/Yield/System",
+      "name": "/Yield/System",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_energyDC1",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1110,
+    "wires": [
+      [
+        "solis_RS_tag_energyDC1"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag energyDC1",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "energyDC1",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_energyDC1",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1110,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "rsMode",
+    "outputs": 1,
+    "service": "com.victronenergy.acsystem/0",
+    "path": "/Settings/Ess/Mode",
+    "serviceObj": {
+      "service": "com.victronenergy.acsystem/0",
+      "name": "com.victronenergy.acsystem/0"
+    },
+    "pathObj": {
+      "path": "/Settings/Ess/Mode",
+      "name": "/Settings/Ess/Mode",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_rsMode",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1160,
+    "wires": [
+      [
+        "solis_RS_tag_rsMode"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag rsMode",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "rsMode",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_rsMode",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1160,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "ConsumL1",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Ac/Consumption/L1/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Ac/Consumption/L1/Power",
+      "name": "/Ac/Consumption/L1/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_ConsumL1",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1210,
+    "wires": [
+      [
+        "solis_RS_tag_ConsumL1"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag ConsumL1",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "ConsumL1",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_ConsumL1",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1210,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "ConsumL2",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Ac/Consumption/L2/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Ac/Consumption/L2/Power",
+      "name": "/Ac/Consumption/L2/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_ConsumL2",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1260,
+    "wires": [
+      [
+        "solis_RS_tag_ConsumL2"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag ConsumL2",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "ConsumL2",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_ConsumL2",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1260,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  },
+  {
+    "type": "victron-input-custom",
+    "name": "ConsumL3",
+    "outputs": 1,
+    "service": "com.victronenergy.system",
+    "path": "/Ac/Consumption/L3/Power",
+    "serviceObj": {
+      "service": "com.victronenergy.system",
+      "name": "com.victronenergy.system"
+    },
+    "pathObj": {
+      "path": "/Ac/Consumption/L3/Power",
+      "name": "/Ac/Consumption/L3/Power",
+      "type": "number"
+    },
+    "onlyChanges": false,
+    "debounce": 0,
+    "id": "solis_RS_in_ConsumL3",
+    "z": "solis_RS_tab",
+    "x": 180,
+    "y": 1310,
+    "wires": [
+      [
+        "solis_RS_tag_ConsumL3"
+      ]
+    ]
+  },
+  {
+    "type": "change",
+    "name": "Tag ConsumL3",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "ConsumL3",
+        "tot": "str"
+      }
+    ],
+    "id": "solis_RS_tag_ConsumL3",
+    "z": "solis_RS_tab",
+    "x": 470,
+    "y": 1310,
+    "wires": [
+      [
+        "solis_RS_cache"
+      ]
+    ]
+  }
+]

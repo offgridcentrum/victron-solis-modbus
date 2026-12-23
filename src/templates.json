@@ -1,0 +1,204 @@
+[
+  {
+    "type": "tcp in",
+    "name": "Solis Modbus TCP :1502",
+    "server": "server",
+    "host": "",
+    "port": "1502",
+    "datamode": "stream",
+    "datatype": "buffer",
+    "newline": "",
+    "topic": "modbus",
+    "base64": false,
+    "x": 200,
+    "y": 90
+  },
+  {
+    "type": "tcp out",
+    "name": "Reply to Tibber client",
+    "host": "",
+    "port": "",
+    "beserver": "reply",
+    "base64": false,
+    "end": false,
+    "x": 740,
+    "y": 90
+  },
+  {
+    "type": "victron-virtual-switch",
+    "name": "Modbus ESS Control",
+    "outputs": 2,
+    "switch_1_type": "1",
+    "switch_1_initial": 0,
+    "switch_1_label": "",
+    "switch_1_customname": "1. Modbus ESS Control",
+    "switch_1_group": "Modbus",
+    "switch_1_include_measurement": false,
+    "switch_1_rgb_color_wheel": false,
+    "switch_1_cct_wheel": false,
+    "switch_1_rgb_white_dimmer": false,
+    "switch_1_show_ui_input": 1,
+    "switch_1_passthrough_mode": "auto_only",
+    "x": 1160,
+    "y": 440
+  },
+  {
+    "type": "victron-output-dess",
+    "outputs": 0,
+    "service": "com.victronenergy.settings",
+    "path": "/Settings/DynamicEss/Mode",
+    "serviceObj": {
+      "service": "com.victronenergy.settings",
+      "name": "Venus settings",
+      "communityTag": "dess"
+    },
+    "pathObj": {
+      "path": "/Settings/DynamicEss/Mode",
+      "type": "enum",
+      "name": "Dynamic ESS mode",
+      "enum": {
+        "0": "Off",
+        "1": "Auto",
+        "4": "Node-RED"
+      },
+      "mode": "both"
+    },
+    "name": "DESS mode",
+    "onlyChanges": true,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "conditionalMode": false,
+    "condition1Operator": ">",
+    "condition1HysteresisEnabled": false,
+    "condition1HysteresisThreshold": "",
+    "condition2Enabled": false,
+    "condition2Service": "",
+    "condition2Path": "",
+    "condition2Operator": ">",
+    "logicOperator": "AND",
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "outputOnChange": false,
+    "debounce": 2000,
+    "x": 1550,
+    "y": 140
+  },
+  {
+    "type": "victron-output-custom",
+    "outputs": 0,
+    "service": "com.victronenergy.hub4/0",
+    "path": "/Overrides/Setpoint",
+    "serviceObj": {
+      "service": "com.victronenergy.hub4/0",
+      "name": "ESS (0)"
+    },
+    "pathObj": {
+      "path": "/Overrides/Setpoint",
+      "name": "/Overrides/Setpoint",
+      "type": "object",
+      "value": null
+    },
+    "name": "Grid-setpoint override",
+    "onlyChanges": false,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "conditionalMode": false,
+    "condition1Operator": ">",
+    "condition1HysteresisEnabled": false,
+    "condition1HysteresisThreshold": "",
+    "condition2Enabled": false,
+    "condition2Service": "",
+    "condition2Path": "",
+    "condition2Operator": ">",
+    "logicOperator": "AND",
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "outputOnChange": false,
+    "debounce": 2000,
+    "x": 1620,
+    "y": 200
+  },
+  {
+    "type": "ui-group",
+    "name": "Live energiemetingen",
+    "page": "2e6ece1f852a44d3",
+    "width": "12",
+    "height": "23",
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "type": "ui-page",
+    "name": "Solis Proxy",
+    "path": "/proxy",
+    "icon": "mdi-transmission-tower",
+    "layout": "grid",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 2,
+    "className": "",
+    "visible": true,
+    "disabled": false
+  },
+  {
+    "type": "ui-base",
+    "name": "My Dashboard",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "type": "ui-theme",
+    "name": "Solis Proxy Theme",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#1565c0",
+      "bgPage": "#eef2f6",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d5dce5"
+    },
+    "sizes": {
+      "pagePadding": "16px",
+      "groupGap": "16px",
+      "groupBorderRadius": "12px",
+      "widgetGap": "12px",
+      "density": "default"
+    }
+  }
+]
