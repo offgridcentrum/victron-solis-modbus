@@ -113,8 +113,8 @@ for(const profile of ['RS','MultiPlus']) {
             assert.equal(run('choose_'+key,{payload:1}).payload,key);
         }
     });
-    check('no-response timer is five minutes with renewed dispatch',({tick,dispatch,confirm,advance,measure})=>{
-        dispatch(150);tick(true);confirm();
+    check('no-response timer is five minutes with renewed dispatch',({tick,dispatch,confirm,advance,measure,run})=>{
+        dispatch(150);run('owner',{topic:'policy',payload:'hybrid'});confirm();
         for(let i=1;i<=30;i++) {
             advance(10000);dispatch(150);
             measure({gridTotal:500,batteryW:0,batterySoc:50,batteryV:51,MinSOC:15,ccl:50,dcl:50,mode:0,active:0,
@@ -123,6 +123,32 @@ for(const profile of ['RS','MultiPlus']) {
             if(i<30) assert.equal(out[2].payload.stage,'running');
             else {assert.equal(out[0].payload,1);assert.equal(out[2].payload.choice,'dess');}
         }
+    });
+    check('exclusive expiry holds DESS off and resumes only on fresh data',({run,dispatch,tick,confirm,flow,advance})=>{
+        dispatch(0);run('owner',{topic:'policy',payload:'tibber'});confirm();
+        flow.set('solis_dispatch_expires',1);
+        const idle=tick();assert.equal(idle[0],null);assert.equal(idle[2].payload.choice,'tibber');
+        assert.equal(tick()[1],null);
+        advance(2000);dispatch(150);assert.equal(tick()[2].payload.stage,'waiting');
+        assert.equal(confirm()[2].payload.stage,'running');
+        assert.equal(run('owner',{topic:'policy',payload:'dess'})[0].payload,1);
+    });
+    check('exclusive without dispatch waits with DESS off',({run,confirm,tick})=>{
+        assert.equal(run('owner',{topic:'policy',payload:'tibber'})[0].payload,0);
+        assert.equal(confirm()[2].payload.choice,'tibber');
+        assert.deepEqual(tick().slice(0,2),[null,null]);
+        assert.equal(run('owner',{topic:'policy',payload:'hybrid'})[0].payload,1);
+    });
+    check('exclusive does not restore Auto on missing data',({dispatch,tick,confirm,advance,measure})=>{
+        dispatch(150);tick(true);confirm();advance(16000);
+        const idle=tick();assert.equal(idle[0],null);assert.equal(idle[2].payload.choice,'tibber');
+        measure({mode:0,active:0,acquired:0});assert.equal(tick()[0],null);
+    });
+    check('exclusive no response stops without Auto',({tick,dispatch,confirm,advance,measure})=>{
+        dispatch(150);tick(true);confirm();advance(300000);dispatch(150);
+        measure({gridTotal:500,batteryW:0,batterySoc:50,batteryV:51,MinSOC:15,ccl:50,dcl:50,mode:0,active:0,
+          phase:1,RatedPower:4000,source:1,rsMode:1,acquired:0});
+        const idle=tick();assert.equal(idle[0],null);assert.equal(idle[2].payload.choice,'tibber');assert.equal(idle[2].payload.stage,'off');
     });
     check('minimum SOC',({dispatch,tick,confirm,measure})=>{
         dispatch(-500);measure({batterySoc:15});assert.deepEqual(tick(true).slice(0,2),[null,null]);
