@@ -9,7 +9,7 @@
     <p v-if="!msg.payload.ready">Controleer de Bridge, vermogenslimieten en meetpunten.</p>
     <p v-else-if="msg.payload.request == null">Wachten op een geldige Bridge-opdracht.</p>
     <table style="width:100%;text-align:left">
-      <tr v-for="row in [['Accu','soc','%'],['Accuvermogen','bat','W'],['Net','grid','W'],['Tibber-verzoek','request','W'],['Netdoel','setpoint','W']]" :key="row[1]">
+      <tr v-for="row in [['Accu','soc','%'],['Accuvermogen','bat','W'],['Spanning','volt','V'],['Capaciteit','cap','Ah'],['PV','pv','W'],['Huis','load','W'],['Net','grid','W'],['Tibber-verzoek','request','W'],['Netdoel','setpoint','W']]" :key="row[1]">
         <th>{{ row[0] }}</th><td>{{ msg.payload[row[1]] ?? '—' }} {{ row[2] }}</td>
       </tr>
     </table>

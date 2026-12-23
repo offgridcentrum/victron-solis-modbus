@@ -29,6 +29,12 @@ for(const profile of ['RS','MultiPlus']) {
         return {flow,env,measure,send,dispatch,tick,confirm,run,advance:t=>now+=t};
     }
     const check=(name,fn)=>test(profile+' | '+name,()=>fn(fixture()));
+    check('PV energy and power via FC4',({measure,run,send})=>{
+        measure({energyDC1:128.3,pvDC1:1520});run('map');
+        for(const [a,expected] of [[33029,128],[33057,1520]]) {
+            assert.equal(send('04'+a.toString(16)+'0002').readUInt32BE(2),expected);
+        }
+    });
     check('wiring and telemetry',({run,send})=>{
         assert.equal(new Set(nodes.map(n=>n.id)).size,nodes.length);
         for(const n of nodes)for(const id of (n.wires||[]).flat())assert(nodes.some(m=>m.id===id));

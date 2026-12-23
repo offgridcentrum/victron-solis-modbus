@@ -83,4 +83,5 @@ if (s.stage === 'running') {
 }
 context.set('owner',s);
 return [dess,sp,{payload:{stage:s.stage,reason:s.reason || 'Alleen uitlezen',mode,active,
+    volt,cap:fresh('batteryCap'),pv:flow.get('solis_view')?.pv,load:flow.get('solis_view')?.load,
     ready,request:dispatch ? request : null,grid,bat,soc,setpoint:s.stage==='running'?s.last:null}}];

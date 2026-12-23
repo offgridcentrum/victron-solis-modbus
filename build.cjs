@@ -24,9 +24,9 @@ for (const profile of ['RS','MultiPlus']) {
         return {service,path,serviceObj:{service,name:service},pathObj:{path,name:path,type:'number'},onlyChanges:false,debounce:0};
     }
     add('setpoint',rs?{...override,...bus('acsystem/0','/Ess/AcPowerSetpoint'),name:'Multi RS | AC setpoint'}:{...override,debounce:0},780,200);
-    add('panel',{type:'ui-template',name:'Tibber',group:id('group'),width:'12',height:'7',order:1,
+    add('panel',{type:'ui-template',name:'Tibber',group:id('group'),width:'12',height:'10',order:1,
         templateScope:'local',format:read('panel.vue'),storeOutMessages:false,passthru:false,resendOnRefresh:false},780,280,'owner');
-    flow.push({...group,id:id('group'),page:id('page'),name:profile,height:'7'},
+    flow.push({...group,id:id('group'),page:id('page'),name:profile,height:'10'},
         {...page,id:id('page'),ui:id('base'),theme:id('theme'),path:'/tibber'},
         {...base,id:id('base'),path:'/solis',name:'Solis'}, {...theme,id:id('theme')});
     add('cache',fn('Victron cache','cache',0),810,650);
